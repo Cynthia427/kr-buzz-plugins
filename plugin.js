@@ -252,27 +252,53 @@ function createAuthApi(host, relay) {
     const created = Math.floor(Date.now() / 1000);
     const url = `${baseUrl}/v1/portal/session`;
 
+    const matchEvent = (e) => (
+      e && e.kind === SIGNIN_KIND && typeof e.sig === "string" && e.sig.length === 128 &&
+      Array.isArray(e.tags) && e.tags.some((t) => t[0] === "n" && t[1] === nonce)
+    );
+
     const findSigned = () => {
       for (const op of outbox.snapshot() || []) {
-        const e = op && op.signed;
-        if (e && e.kind === SIGNIN_KIND && Array.isArray(e.tags) && e.tags.some((t) => t[0] === "n" && t[1] === nonce)) {
-          return e;
-        }
+        if (!op) continue;
+        if (matchEvent(op.signed)) return op.signed;
+        if (matchEvent(op.event)) return op.event;
       }
       return null;
     };
 
     let wake;
     let timer;
-    let off;
+    let offOutbox = null;
+    let offSend = null;
+    let obsView = null;
+    let offObs = null;
     const signedPromise = new Promise((resolve, reject) => {
       wake = resolve;
       timer = setTimeout(() => reject(new Error("Buzz outbox signing timed out")), 9000);
     });
-    off = outbox.subscribe(() => {
+    offOutbox = outbox.subscribe(() => {
       const hit = findSigned();
       if (hit) wake(hit);
     });
+    if (typeof outbox.observeSend === "function") {
+      try {
+        offSend = outbox.observeSend((item) => {
+          const cand = (item && (item.signed || item.event)) || item;
+          if (matchEvent(cand)) wake(cand);
+        });
+      } catch { /* ignore */ }
+    }
+    if (ready.snap.session && typeof ready.snap.session.observe === "function") {
+      try {
+        obsView = ready.snap.session.observe([{ kinds: [SIGNIN_KIND], "#d": [SIGNIN_D], limit: 10 }]);
+        const checkObs = () => {
+          const evs = (obsView && obsView.snapshot && obsView.snapshot().events) || [];
+          const hit = evs.find(matchEvent);
+          if (hit) wake(hit);
+        };
+        offObs = obsView.subscribe(checkObs);
+      } catch { /* ignore */ }
+    }
     let ev;
     try {
       outbox.send({
@@ -285,7 +311,10 @@ function createAuthApi(host, relay) {
       ev = await signedPromise;
     } finally {
       clearTimeout(timer);
-      if (off) off();
+      if (offOutbox) offOutbox();
+      if (offSend) offSend();
+      if (offObs) offObs();
+      if (obsView && typeof obsView.dispose === "function") { try { obsView.dispose(); } catch { /* ignore */ } }
     }
 
     const r = await rawHttp(url, "POST", { "content-type": "application/json" }, JSON.stringify({ event: ev }));
