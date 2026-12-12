@@ -41,8 +41,16 @@ const CSS = `
 .krh-d-body { flex: 1; overflow-y: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 16px; }
 .krh-sec { display: flex; flex-direction: column; gap: 8px; }
 .krh-sec-h { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.7; display: flex; justify-content: space-between; align-items: center; }
-.krh-media { background: #0b1220; border: 1px solid rgba(148,163,184,0.2); border-radius: 10px; min-height: 200px; display: flex; align-items: center; justify-content: center; overflow: hidden; color: #94a3b8; font-size: 12.5px; text-align: center; padding: 10px; }
+.krh-media { position: relative; background: #0b1220; border: 1px solid rgba(148,163,184,0.2); border-radius: 10px; min-height: 200px; display: flex; align-items: center; justify-content: center; overflow: hidden; color: #94a3b8; font-size: 12.5px; text-align: center; padding: 10px; }
 .krh-media video, .krh-media img { width: 100%; max-height: 300px; object-fit: contain; border-radius: 6px; }
+.krh-media img { cursor: zoom-in; }
+.krh-expand-btn { position: absolute; top: 8px; right: 8px; background: rgba(15,23,42,0.82); color: #f8fafc; border: 1px solid rgba(255,255,255,0.22); border-radius: 99px; padding: 4px 10px; font-size: 11.5px; font-weight: 500; cursor: pointer; }
+.krh-expand-btn:hover { background: rgba(37,99,235,0.9); }
+.krh-lb-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.86); backdrop-filter: blur(4px); z-index: 10050; display: flex; align-items: center; justify-content: center; padding: 20px; }
+.krh-lb { width: min(1240px, 94vw); max-height: 92vh; background: #0f172a; color: #f8fafc; border: 1px solid rgba(255,255,255,0.18); border-radius: 14px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 28px 80px rgba(0,0,0,0.75); }
+.krh-lb-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid rgba(255,255,255,0.12); gap: 12px; }
+.krh-lb-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 16px; background: #020617; overflow: auto; }
+.krh-lb-stage img, .krh-lb-stage video { max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 8px; }
 .krh-thumbs { display: flex; gap: 8px; flex-wrap: wrap; }
 .krh-thumb { width: 58px; height: 40px; object-fit: cover; border-radius: 6px; border: 2px solid transparent; cursor: pointer; opacity: 0.78; }
 .krh-thumb.active { border-color: #22c55e; opacity: 1; }
@@ -477,6 +485,7 @@ export function apply(ctx) {
     const [chatOpen, setChatOpen] = React.useState(false);
     const [chatDraft, setChatDraft] = React.useState("");
     const [threads, setThreads] = React.useState({});
+    const [lightbox, setLightbox] = React.useState(null); // { kind: 'video'|'shots', videoUrl, shots, idx, title }
     const searchRef = React.useRef(null);
 
     const refresh = React.useCallback(async (slugOverride) => {
@@ -500,7 +509,13 @@ export function apply(ctx) {
 
     React.useEffect(() => {
       const onKey = (e) => {
-        if (e.key === "Escape") setSelected(null);
+        if (e.key === "Escape") {
+          setLightbox((cur) => {
+            if (cur) return null;
+            setSelected(null);
+            return null;
+          });
+        }
         if (e.key === "/" && document.activeElement && !["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) {
           e.preventDefault();
           if (searchRef.current) searchRef.current.focus();
@@ -668,9 +683,26 @@ export function apply(ctx) {
               ) : null,
               h("div", { className: "krh-media" },
                 (mediaTab === "video" && vidUrl)
-                  ? h("video", { controls: true, playsInline: true, src: vidUrl })
+                  ? h(React.Fragment, null,
+                      h("video", { controls: true, playsInline: true, src: vidUrl }),
+                      h("button", {
+                        className: "krh-expand-btn",
+                        onClick: () => setLightbox({ kind: "video", videoUrl: vidUrl, shots, idx: activeShot, title: `${it.linear_id} — ${it.title}` }),
+                      }, isGerman ? "⤢ Groß ansehen" : "⤢ Expand"),
+                    )
                   : shots.length
-                    ? h("img", { src: shots[activeShot] || shots[0], alt: `${it.linear_id} screenshot` })
+                    ? h(React.Fragment, null,
+                        h("img", {
+                          src: shots[activeShot] || shots[0],
+                          alt: `${it.linear_id} screenshot`,
+                          title: isGerman ? "Klicken zum Vergrößern" : "Click to enlarge",
+                          onClick: () => setLightbox({ kind: "shots", videoUrl: vidUrl, shots, idx: activeShot, title: `${it.linear_id} — ${it.title}` }),
+                        }),
+                        h("button", {
+                          className: "krh-expand-btn",
+                          onClick: () => setLightbox({ kind: "shots", videoUrl: vidUrl, shots, idx: activeShot, title: `${it.linear_id} — ${it.title}` }),
+                        }, isGerman ? "⤢ Groß ansehen" : "⤢ Expand"),
+                      )
                     : h("div", { style: { maxWidth: "300px", lineHeight: 1.5 } }, t.noProofYet),
               ),
               (shots.length > 1 && (mediaTab === "shots" || !vidUrl)) ? h("div", { className: "krh-thumbs" },
@@ -862,6 +894,36 @@ export function apply(ctx) {
         h("span", null, "/ search · Esc close"),
       ),
       renderDrawer(),
+      lightbox ? h("div", { className: "krh-lb-bg", onClick: (e) => e.target === e.currentTarget && setLightbox(null) },
+        h("div", { className: "krh-lb" },
+          h("div", { className: "krh-lb-head" },
+            h("div", { style: { fontSize: "13.5px", fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, lightbox.title),
+            h("div", { className: "krh-actions" },
+              (lightbox.videoUrl && lightbox.shots && lightbox.shots.length) ? h("button", {
+                className: `krh-btn sm ${lightbox.kind === "video" ? "solid" : ""}`,
+                onClick: () => setLightbox({ ...lightbox, kind: lightbox.kind === "video" ? "shots" : "video" }),
+              }, lightbox.kind === "video" ? t.shotsTab(lightbox.shots.length) : t.videoTab) : null,
+              (lightbox.kind === "shots" && lightbox.shots.length > 1) ? h(React.Fragment, null,
+                h("button", {
+                  className: "krh-btn sm",
+                  onClick: () => setLightbox({ ...lightbox, idx: (lightbox.idx - 1 + lightbox.shots.length) % lightbox.shots.length }),
+                }, "←"),
+                h("span", { style: { fontSize: "12px", opacity: 0.8 } }, `${lightbox.idx + 1} / ${lightbox.shots.length}`),
+                h("button", {
+                  className: "krh-btn sm",
+                  onClick: () => setLightbox({ ...lightbox, idx: (lightbox.idx + 1) % lightbox.shots.length }),
+                }, "→"),
+              ) : null,
+              h("button", { className: "krh-btn sm", onClick: () => setLightbox(null) }, t.close),
+            ),
+          ),
+          h("div", { className: "krh-lb-stage" },
+            lightbox.kind === "video" && lightbox.videoUrl
+              ? h("video", { controls: true, autoPlay: true, playsInline: true, src: lightbox.videoUrl })
+              : h("img", { src: lightbox.shots[lightbox.idx] || lightbox.shots[0], alt: lightbox.title }),
+          ),
+        ),
+      ) : null,
     );
   }
 
