@@ -684,7 +684,7 @@ export function apply(ctx) {
               h("div", { className: "krh-media" },
                 (mediaTab === "video" && vidUrl)
                   ? h(React.Fragment, null,
-                      h("video", { controls: true, playsInline: true, src: vidUrl }),
+                      h("video", { key: vidUrl, controls: true, preload: "metadata", playsInline: true, src: vidUrl, style: { width: "100%", maxHeight: "300px", background: "#000" } }),
                       h("button", {
                         className: "krh-expand-btn",
                         onClick: () => setLightbox({ kind: "video", videoUrl: vidUrl, shots, idx: activeShot, title: `${it.linear_id} — ${it.title}` }),
@@ -919,7 +919,7 @@ export function apply(ctx) {
           ),
           h("div", { className: "krh-lb-stage" },
             lightbox.kind === "video" && lightbox.videoUrl
-              ? h("video", { controls: true, autoPlay: true, playsInline: true, src: lightbox.videoUrl })
+              ? h("video", { key: lightbox.videoUrl, controls: true, autoPlay: true, preload: "auto", playsInline: true, src: lightbox.videoUrl, style: { width: "100%", maxHeight: "78vh", background: "#000" } })
               : h("img", { src: lightbox.shots[lightbox.idx] || lightbox.shots[0], alt: lightbox.title }),
           ),
         ),
