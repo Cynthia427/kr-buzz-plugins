@@ -219,12 +219,34 @@ function createAuthApi(host, relay) {
     return { status: resp.status, text: await resp.text() };
   }
 
+  async function waitForRelayReady() {
+    if (!relay || typeof relay.snapshot !== "function") return { ok: false, reason: "relay service unavailable" };
+    const cur = relay.snapshot();
+    if (cur && cur.status === "ready" && cur.session) return { ok: true, snap: cur };
+    if (typeof relay.subscribe !== "function") return { ok: false, reason: `relay status=${cur ? cur.status : "none"}` };
+    return new Promise((resolve) => {
+      let done = false;
+      let off = null;
+      const finish = (res) => { if (done) return; done = true; clearTimeout(t); if (off) off(); resolve(res); };
+      const t = setTimeout(() => {
+        const s = relay.snapshot();
+        finish({ ok: false, reason: `relay status=${s ? s.status : "none"}` });
+      }, 4000);
+      off = relay.subscribe(() => {
+        const s = relay.snapshot();
+        if (s && s.status === "ready" && s.session) finish({ ok: true, snap: s });
+      });
+    });
+  }
+
   async function buzzAutoSignIn(baseUrl) {
-    if (!relay || typeof relay.snapshot !== "function") return null;
-    const snap = relay.snapshot();
-    if (!snap || snap.status !== "ready" || !snap.session || !snap.session.outbox) return null;
-    const outbox = snap.session.outbox;
-    if (typeof outbox.supports !== "function" || !outbox.supports(SIGNIN_KIND)) return null;
+    const ready = await waitForRelayReady();
+    if (!ready.ok) return { error: ready.reason };
+    const outbox = ready.snap.session.outbox;
+    if (!outbox) return { error: "relay outbox missing" };
+    if (typeof outbox.supports === "function" && !outbox.supports(SIGNIN_KIND)) {
+      return { error: `Buzz outbox does not support kind ${SIGNIN_KIND} signing` };
+    }
 
     const nonce = toHex(crypto.getRandomValues(new Uint8Array(16)));
     const created = Math.floor(Date.now() / 1000);
@@ -245,7 +267,7 @@ function createAuthApi(host, relay) {
     let off;
     const signedPromise = new Promise((resolve, reject) => {
       wake = resolve;
-      timer = setTimeout(() => reject(new Error("Buzz sign-in timed out")), 9000);
+      timer = setTimeout(() => reject(new Error("Buzz outbox signing timed out")), 9000);
     });
     off = outbox.subscribe(() => {
       const hit = findSigned();
@@ -267,9 +289,9 @@ function createAuthApi(host, relay) {
     }
 
     const r = await rawHttp(url, "POST", { "content-type": "application/json" }, JSON.stringify({ event: ev }));
-    if (r.status !== 200) return null;
+    if (r.status !== 200) return { error: `portal/session HTTP ${r.status}: ${r.text.slice(0, 120)}` };
     const body = JSON.parse(r.text || "{}");
-    if (!body || typeof body.token !== "string") return null;
+    if (!body || typeof body.token !== "string") return { error: "portal/session returned no token" };
     return {
       value: body.token,
       until: Date.now() + Math.max(30, (body.expiresIn || 600) - 30) * 1000,
@@ -278,12 +300,22 @@ function createAuthApi(host, relay) {
     };
   }
 
+  let lastSignInErr = "";
+
   async function ensureToken(baseUrl, manualToken) {
     if (manualToken) return { token: manualToken, meta: sessionTok };
     if (sessionTok && sessionTok.until > Date.now()) return { token: sessionTok.value, meta: sessionTok };
     pendingSignIn = pendingSignIn || buzzAutoSignIn(baseUrl)
-      .then((res) => { if (res) sessionTok = res; return res; })
-      .catch(() => null)
+      .then((res) => {
+        if (res && res.value) {
+          sessionTok = res;
+          lastSignInErr = "";
+          return res;
+        }
+        lastSignInErr = (res && res.error) || "auto-signin failed";
+        return null;
+      })
+      .catch((e) => { lastSignInErr = String(e && e.message ? e.message : e); return null; })
       .finally(() => { pendingSignIn = null; });
     const res = await pendingSignIn;
     return { token: res ? res.value : "", meta: res };
@@ -299,7 +331,8 @@ function createAuthApi(host, relay) {
     const r = await rawHttp(`${baseUrl}${path}`, method, headers, body);
     if (r.status === 401) {
       sessionTok = null;
-      throw new Error("Sign in with a registered Buzz identity, or paste your Client Portal Key in Settings → Plugins → Delivery Hub.");
+      const hint = lastSignInErr ? ` (Buzz auto-sign-in: ${lastSignInErr})` : "";
+      throw new Error(`Sign in with a registered Buzz identity, or paste your Client Portal Key in Settings → Plugins → Delivery Hub.${hint}`);
     }
     if (r.status < 200 || r.status >= 300) {
       throw new Error(`Hyperion API ${r.status}`);
