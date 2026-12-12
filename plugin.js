@@ -464,6 +464,54 @@ export function apply(ctx) {
     }
   };
 
+  function BlobVideo({ src, autoPlay, style }) {
+    const [blobUrl, setBlobUrl] = React.useState("");
+    const [vErr, setVErr] = React.useState("");
+    React.useEffect(() => {
+      let alive = true;
+      let created = "";
+      setBlobUrl("");
+      setVErr("");
+      (async () => {
+        try {
+          let bytes;
+          let ctype = "video/mp4";
+          if (ctx.host && typeof ctx.host.requestBytes === "function") {
+            const resp = await ctx.host.requestBytes({ url: src, maxBytes: 16000000, timeoutMs: 30000 });
+            if (resp.status < 200 || resp.status >= 300) throw new Error(`HTTP ${resp.status}`);
+            bytes = resp.body;
+            const hMap = resp.headers || {};
+            ctype = hMap["content-type"] || hMap["Content-Type"] || "video/mp4";
+          } else {
+            const resp = await fetch(src);
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            ctype = resp.headers.get("content-type") || "video/mp4";
+            bytes = new Uint8Array(await resp.arrayBuffer());
+          }
+          created = URL.createObjectURL(new Blob([bytes], { type: ctype }));
+          if (alive) setBlobUrl(created);
+        } catch (e) {
+          if (alive) setVErr(String(e && e.message ? e.message : e));
+        }
+      })();
+      return () => {
+        alive = false;
+        if (created) { try { URL.revokeObjectURL(created); } catch { /* ignore */ } }
+      };
+    }, [src]);
+
+    if (vErr) {
+      return h("div", { style: { padding: "12px", textAlign: "center" } },
+        h("div", { style: { marginBottom: "8px", opacity: 0.8 } }, `Video load error: ${vErr}`),
+        h("a", { className: "krh-btn sm", href: src, target: "_blank", style: { textDecoration: "none" } }, "Open Video ↗"),
+      );
+    }
+    if (!blobUrl) {
+      return h("div", { style: { padding: "24px", opacity: 0.75 } }, "Loading video…");
+    }
+    return h("video", { key: blobUrl, controls: true, autoPlay: Boolean(autoPlay), playsInline: true, src: blobUrl, style: style || { width: "100%", maxHeight: "300px", background: "#000" } });
+  }
+
   function DeliveryBoardPage() {
     const initial = loadSettings();
     const [activeSlug, setActiveSlug] = React.useState(initial.clientSlug);
@@ -684,7 +732,7 @@ export function apply(ctx) {
               h("div", { className: "krh-media" },
                 (mediaTab === "video" && vidUrl)
                   ? h(React.Fragment, null,
-                      h("video", { key: vidUrl, controls: true, preload: "metadata", playsInline: true, src: vidUrl, style: { width: "100%", maxHeight: "300px", background: "#000" } }),
+                      h(BlobVideo, { key: vidUrl, src: vidUrl, autoPlay: false, style: { width: "100%", maxHeight: "300px", background: "#000" } }),
                       h("button", {
                         className: "krh-expand-btn",
                         onClick: () => setLightbox({ kind: "video", videoUrl: vidUrl, shots, idx: activeShot, title: `${it.linear_id} — ${it.title}` }),
@@ -919,7 +967,7 @@ export function apply(ctx) {
           ),
           h("div", { className: "krh-lb-stage" },
             lightbox.kind === "video" && lightbox.videoUrl
-              ? h("video", { key: lightbox.videoUrl, controls: true, autoPlay: true, preload: "auto", playsInline: true, src: lightbox.videoUrl, style: { width: "100%", maxHeight: "78vh", background: "#000" } })
+              ? h(BlobVideo, { key: lightbox.videoUrl, src: lightbox.videoUrl, autoPlay: true, style: { width: "100%", maxHeight: "78vh", background: "#000" } })
               : h("img", { src: lightbox.shots[lightbox.idx] || lightbox.shots[0], alt: lightbox.title }),
           ),
         ),
