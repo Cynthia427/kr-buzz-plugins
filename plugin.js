@@ -7,43 +7,154 @@ const STORAGE_KEY = "kr.hyperion.delivery.settings.v1";
 
 const CSS = `
 .krh-page { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: var(--space-panel-inset, 16px); gap: 14px; font-family: inherit; }
-.krh-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--border, #e5e7eb); padding-bottom: 12px; }
+.krh-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--border, rgba(148,163,184,0.22)); padding-bottom: 12px; }
 .krh-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .krh-title-row h1 { margin: 0; font-size: 18px; font-weight: 600; }
-.krh-pill { font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--border, #e5e7eb); opacity: 0.85; }
+.krh-pill { font-size: 12px; padding: 2px 9px; border-radius: 99px; border: 1px solid var(--border, rgba(148,163,184,0.32)); opacity: 0.9; background: transparent; color: inherit; }
+.krh-pill.click { cursor: pointer; }
 .krh-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.krh-btn { border: 1px solid var(--border, #d1d5db); background: transparent; color: inherit; padding: 6px 12px; border-radius: 99px; font-size: 13px; font-weight: 500; cursor: pointer; }
-.krh-btn.solid { background: var(--ink, #111827); color: #fff; border-color: var(--ink, #111827); }
+.krh-btn { border: 1px solid var(--border, rgba(148,163,184,0.35)); background: rgba(127,127,127,0.12); color: inherit; padding: 6px 12px; border-radius: 99px; font-size: 13px; font-weight: 500; cursor: pointer; }
+.krh-btn.solid { background: #2563eb; color: #fff; border-color: #2563eb; }
 .krh-btn.ok { background: #16a34a; color: #fff; border-color: #16a34a; }
 .krh-btn.warn { background: #d97706; color: #fff; border-color: #d97706; }
 .krh-btn.sm { padding: 4px 10px; font-size: 12px; }
 .krh-board { display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: 12px; flex: 1; min-height: 0; overflow: auto; }
-.krh-col { border: 1px solid var(--border, #e5e7eb); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 260px; }
-.krh-col-h { display: flex; justify-content: space-between; align-items: center; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.7; padding-bottom: 6px; border-bottom: 1px solid var(--border, #e5e7eb); }
-.krh-card { border: 1px solid var(--border, #e5e7eb); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
-.krh-card-top { display: flex; justify-content: space-between; font-size: 11px; opacity: 0.7; }
-.krh-card-title { font-size: 13px; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; word-break: break-word; }
-.krh-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(2px); display: flex; align-items: center; justify-content: center; z-index: 9999; padding: 16px; }
-.krh-modal { background: var(--surface, #181a1f); color: var(--text, #f3f4f6); border: 1px solid var(--border, rgba(255,255,255,0.16)); border-radius: 14px; width: min(860px, 95vw); max-height: 88vh; overflow-y: auto; box-shadow: 0 24px 60px rgba(0,0,0,0.55); }
+.krh-col { border: 1px solid var(--border, rgba(148,163,184,0.22)); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 260px; }
+.krh-col-h { display: flex; justify-content: space-between; align-items: center; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.78; padding-bottom: 6px; border-bottom: 1px solid var(--border, rgba(148,163,184,0.2)); }
+.krh-card { border: 1px solid var(--border, rgba(148,163,184,0.22)); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+.krh-card-top { display: flex; justify-content: space-between; font-size: 11px; opacity: 0.75; }
+.krh-card-title { font-size: 13px; font-weight: 500; line-height: 1.38; overflow-wrap: anywhere; word-break: break-word; }
+.krh-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; z-index: 9999; padding: 16px; }
+.krh-modal { background: var(--surface, #181a1f); color: var(--text, #f3f4f6); border: 1px solid var(--border, rgba(255,255,255,0.16)); border-radius: 14px; width: min(920px, 96vw); max-height: 90vh; overflow-y: auto; box-shadow: 0 24px 60px rgba(0,0,0,0.58); }
 .krh-modal.sm { width: min(560px, 95vw); }
-.krh-m-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--border, rgba(255,255,255,0.12)); }
+.krh-m-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border, rgba(255,255,255,0.12)); }
 .krh-m-head h2 { margin: 0; font-size: 15px; font-weight: 600; color: inherit; }
-.krh-m-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; color: inherit; }
-.krh-btn { border: 1px solid var(--border, rgba(148,163,184,0.35)); background: rgba(127,127,127,0.12); color: inherit; padding: 6px 12px; border-radius: 99px; font-size: 13px; font-weight: 500; cursor: pointer; }
-.krh-btn.solid { background: #2563eb; color: #fff; border-color: #2563eb; }
+.krh-m-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; color: inherit; }
 .krh-input { width: 100%; border: 1px solid var(--border, rgba(148,163,184,0.35)); border-radius: 8px; padding: 8px 10px; font-family: inherit; font-size: 13px; background: rgba(127,127,127,0.08); color: inherit; box-sizing: border-box; }
-.krh-uat-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; }
-@media (max-width: 760px) { .krh-uat-grid { grid-template-columns: 1fr; } .krh-board { grid-template-columns: 1fr; } }
-.krh-media { background: #0f172a; border-radius: 10px; min-height: 220px; display: flex; align-items: center; justify-content: center; overflow: hidden; color: #94a3b8; font-size: 13px; }
-.krh-media video, .krh-media img { width: 100%; max-height: 360px; object-fit: contain; }
-.krh-box { border-left: 3px solid currentColor; padding: 10px 12px; border-radius: 6px; background: rgba(127,127,127,0.08); white-space: pre-wrap; font-size: 13px; line-height: 1.5; }
-.krh-input { width: 100%; border: 1px solid var(--border, #d1d5db); border-radius: 8px; padding: 8px 10px; font-family: inherit; font-size: 13px; background: transparent; color: inherit; box-sizing: border-box; }
+.krh-uat-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; align-items: start; }
+@media (max-width: 780px) { .krh-uat-grid { grid-template-columns: 1fr; } .krh-board { grid-template-columns: 1fr; } }
+.krh-media { background: #0b1220; border: 1px solid rgba(148,163,184,0.2); border-radius: 10px; min-height: 240px; display: flex; align-items: center; justify-content: center; overflow: hidden; color: #94a3b8; font-size: 13px; text-align: center; padding: 12px; }
+.krh-media video, .krh-media img { width: 100%; max-height: 380px; object-fit: contain; border-radius: 6px; }
+.krh-thumbs { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.krh-thumb { width: 64px; height: 44px; object-fit: cover; border-radius: 6px; border: 2px solid transparent; cursor: pointer; opacity: 0.78; }
+.krh-thumb.active { border-color: #22c55e; opacity: 1; }
+.krh-check-list { display: flex; flex-direction: column; gap: 8px; }
+.krh-check-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(148,163,184,0.25); background: rgba(127,127,127,0.07); cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.krh-check-item.done { border-color: rgba(34,197,94,0.55); background: rgba(34,197,94,0.1); }
+.krh-check-box { width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid rgba(148,163,184,0.6); display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 1px; font-size: 12px; }
+.krh-check-item.done .krh-check-box { background: #16a34a; border-color: #16a34a; color: #fff; }
+.krh-sub-en { font-size: 11.5px; opacity: 0.65; margin-top: 3px; line-height: 1.35; }
+.krh-progress { display: flex; justify-content: space-between; align-items: center; font-size: 12px; opacity: 0.8; }
+.krh-box { border-left: 3px solid #60a5fa; padding: 10px 12px; border-radius: 6px; background: rgba(127,127,127,0.1); white-space: pre-wrap; font-size: 13px; line-height: 1.5; }
 .krh-settings { display: flex; flex-direction: column; gap: 12px; max-width: 480px; }
 `;
 
+const I18N = {
+  de: {
+    assistant: "Assistent",
+    newReq: (a) => `+ Neue Anfrage / Frag ${a}`,
+    refresh: "Aktualisieren",
+    loading: "Laden…",
+    settings: "Einstellungen",
+    colNeeds: "Braucht dich",
+    colProg: "In Arbeit",
+    colRev: "Bereit zum Testen",
+    colLive: "Live",
+    questionsBadge: "❓ Fragen",
+    reviewQuote: "Angebot prüfen",
+    answerQuestions: "Fragen beantworten",
+    inProgress: "In Arbeit",
+    videoReady: "🎬 Video & Nachweis",
+    shotsReady: "📸 Screenshots",
+    stagingBadge: "🧪 Staging",
+    reviewAndTest: "Prüfen & Testen",
+    liveLabel: "Live",
+    approvedProd: "Freigegeben für Prod",
+    close: "Schließen",
+    openStaging: "Staging öffnen ↗",
+    uatTitle: (id) => `🧪 Prüfen & Testen — ${id}`,
+    checklistHeader: "Test-Checkliste",
+    checkedOf: (n, total) => `${n} / ${total} geprüft`,
+    approveProd: "✅ Für Produktion freigeben",
+    requestChanges: "Änderungen anfragen",
+    separateBug: "+ Separaten Fehler melden",
+    noProofYet: "Noch kein QA-Video oder Screenshot hinterlegt. Klicke oben auf „Staging öffnen“, um die Änderung direkt zu prüfen.",
+    videoTab: "🎬 Video",
+    shotsTab: (n) => `📸 Screenshots (${n})`,
+    kickPlaceholder: "Was funktioniert bei diesem Ticket noch nicht?",
+    proofPlaceholder: "Optionaler Nachweis-Link (Screenshot-/Video-URL)",
+    confirmWith: (a) => `Mit ${a} abgleichen`,
+    sendBackBacklog: "Ja, zurück ins Backlog",
+    questionsTitle: (id) => `❓ Fragen beantworten — ${id}`,
+    submitUnblock: "Ja, senden & freigeben",
+    quoteTitle: (id) => `💰 Kostenfreigabe — ${id}`,
+    approveQuote: (eur) => `€${eur} freigeben & starten`,
+    notNow: "Später",
+    askTitle: (a) => `💬 Frag ${a}`,
+    tabIntake: "Fehler / Änderung melden",
+    tabHowto: "Kurzanleitung (How-To)",
+    intakePlaceholder: "Beschreibe kurz den Fehler oder die gewünschte Änderung…",
+    howtoPlaceholder: "Wie mache ich … in der App?",
+    getGuide: "Schritt-für-Schritt-Anleitung erstellen",
+    confirmOwnWords: (a) => `In ${a}s eigenen Worten prüfen`,
+    createTicket: "Ja, Ticket erstellen",
+    emptyCol: "Aktuell keine Einträge.",
+  },
+  en: {
+    assistant: "Assistant",
+    newReq: (a) => `+ New Request / Ask ${a}`,
+    refresh: "Refresh",
+    loading: "Loading…",
+    settings: "Settings",
+    colNeeds: "Needs You",
+    colProg: "In Progress",
+    colRev: "Ready for Your Review",
+    colLive: "Live",
+    questionsBadge: "❓ Questions",
+    reviewQuote: "Review Quote",
+    answerQuestions: "Answer Questions",
+    inProgress: "In Progress",
+    videoReady: "🎬 Video ready",
+    shotsReady: "📸 Screenshots",
+    stagingBadge: "🧪 Staging",
+    reviewAndTest: "Review & Test",
+    liveLabel: "Live",
+    approvedProd: "Approved for Prod",
+    close: "Close",
+    openStaging: "Open Staging ↗",
+    uatTitle: (id) => `🧪 Review & Test — ${id}`,
+    checklistHeader: "Test Checklist",
+    checkedOf: (n, total) => `${n} / ${total} checked`,
+    approveProd: "✅ Approve for Production",
+    requestChanges: "Request Changes",
+    separateBug: "+ Separate Bug",
+    noProofYet: "No QA video or screenshot attached yet. Click Open Staging above to verify the change live.",
+    videoTab: "🎬 Video",
+    shotsTab: (n) => `📸 Screenshots (${n})`,
+    kickPlaceholder: "What still needs to be fixed on this ticket?",
+    proofPlaceholder: "Optional proof link (screenshot/video URL)",
+    confirmWith: (a) => `Confirm with ${a}`,
+    sendBackBacklog: "Yes, Send Back to Backlog",
+    questionsTitle: (id) => `❓ Answer Questions — ${id}`,
+    submitUnblock: "Yes, Submit & Unblock",
+    quoteTitle: (id) => `💰 Quote Approval — ${id}`,
+    approveQuote: (eur) => `Approve €${eur} & Start Work`,
+    notNow: "Not Now",
+    askTitle: (a) => `💬 Ask ${a}`,
+    tabIntake: "Report Bug / Request Change",
+    tabHowto: "How-To Guide",
+    intakePlaceholder: "Describe the bug or change you need…",
+    howtoPlaceholder: "Ask how to do something in the app…",
+    getGuide: "Get Step-by-Step Guide",
+    confirmOwnWords: (a) => `Confirm in ${a}'s Own Words`,
+    createTicket: "Yes, Create Ticket",
+    emptyCol: "Nothing here right now.",
+  },
+};
+
 function detectSlugFromHost() {
   try {
-    const host = String(window.location && window.location.hostname || "").toLowerCase();
+    const host = String((window.location && window.location.hostname) || "").toLowerCase();
     for (const known of ["leadtunnel", "vivavolt", "autopilot", "driveoz"]) {
       if (host.includes(known)) return known;
     }
@@ -61,36 +172,53 @@ function loadSettings() {
       return {
         clientSlug: String(raw.clientSlug || fallbackSlug).trim() || fallbackSlug,
         baseUrl: String(raw.baseUrl || DEFAULT_BASE_URL).trim().replace(/\/+$/, "") || DEFAULT_BASE_URL,
+        portalToken: String(raw.portalToken || "").trim(),
       };
     }
   } catch {
-    // ignore storage errors
+    // ignore
   }
-  return { clientSlug: fallbackSlug, baseUrl: DEFAULT_BASE_URL };
+  return { clientSlug: fallbackSlug, baseUrl: DEFAULT_BASE_URL, portalToken: "" };
 }
 
 function saveSettings(next) {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {
-    // ignore storage errors
+    // ignore
   }
+}
+
+function resolveMediaUrl(rawUrl, baseUrl) {
+  const u = String(rawUrl || "").trim();
+  if (!u) return "";
+  if (u.startsWith("http://") || u.startsWith("https://")) return u;
+  if (u.startsWith("/")) return `${baseUrl}${u}`;
+  return u;
 }
 
 function createApi(host) {
   async function call(path, method = "GET", bodyObj = null) {
-    const { baseUrl } = loadSettings();
+    const { baseUrl, portalToken } = loadSettings();
     const url = `${baseUrl}${path}`;
-    const headers = bodyObj ? { "content-type": "application/json" } : {};
+    const headers = {};
+    if (bodyObj) headers["content-type"] = "application/json";
+    if (portalToken) headers["x-portal-token"] = portalToken;
     const body = bodyObj ? JSON.stringify(bodyObj) : undefined;
     if (host && typeof host.request === "function") {
       const resp = await host.request({ url, method, headers, body });
+      if (resp.status === 401) {
+        throw new Error("Portal Access Key required — open Settings → Plugins → Delivery Hub and paste your client key.");
+      }
       if (resp.status < 200 || resp.status >= 300) {
         throw new Error(`Hyperion API ${resp.status}`);
       }
       return JSON.parse(resp.body || "{}");
     }
     const resp = await fetch(url, { method, headers, body });
+    if (resp.status === 401) {
+      throw new Error("Portal Access Key required — open Settings → Plugins → Delivery Hub and paste your client key.");
+    }
     if (!resp.ok) throw new Error(`Hyperion API ${resp.status}`);
     return resp.json();
   }
@@ -126,13 +254,17 @@ export function apply(ctx) {
     const [board, setBoard] = React.useState(null);
     const [loading, setLoading] = React.useState(true);
     const [err, setErr] = React.useState("");
-    const [modal, setModal] = React.useState(null); // { type: 'questions'|'quote'|'uat'|'assistant', item?, mode?, prefill? }
+    const [modal, setModal] = React.useState(null);
     const [formText, setFormText] = React.useState("");
     const [proofLink, setProofLink] = React.useState("");
     const [answers, setAnswers] = React.useState({});
     const [restate, setRestate] = React.useState("");
     const [howtoOut, setHowtoOut] = React.useState("");
     const [showKick, setShowKick] = React.useState(false);
+    const [checkedSteps, setCheckedSteps] = React.useState({});
+    const [mediaTab, setMediaTab] = React.useState("video"); // "video" | "shots"
+    const [activeShot, setActiveShot] = React.useState(0);
+    const [langOverride, setLangOverride] = React.useState(""); // "" | "de_en" | "de" | "en"
 
     const refresh = React.useCallback(async () => {
       const { clientSlug } = loadSettings();
@@ -158,11 +290,27 @@ export function apply(ctx) {
       setRestate("");
       setHowtoOut("");
       setShowKick(false);
+      setCheckedSteps({});
+      setMediaTab("video");
+      setActiveShot(0);
     };
 
-    const slug = (board && board.client) || loadSettings().clientSlug;
+    const settings = loadSettings();
+    const slug = (board && board.client) || settings.clientSlug;
     const assistant = (board && board.assistant) || "Assistant";
     const cols = (board && board.columns) || { needs_you: [], in_progress: [], ready_for_review: [], live: [] };
+    const serverLocale = (board && board.buzz_locale) || "en";
+    const effectiveMode = langOverride || serverLocale; // "de_en" | "de" | "en"
+    const isGerman = effectiveMode === "de_en" || effectiveMode === "de";
+    const showEnSub = effectiveMode === "de_en";
+    const t = isGerman ? I18N.de : I18N.en;
+
+    const cycleLang = () => {
+      if (serverLocale !== "de_en") return;
+      const order = ["de_en", "de", "en"];
+      const idx = order.indexOf(effectiveMode);
+      setLangOverride(order[(idx + 1) % order.length]);
+    };
 
     function renderRichBox(text) {
       const lines = String(text || "").split("\n");
@@ -231,6 +379,18 @@ export function apply(ctx) {
       setHowtoOut(res.guide_text || "");
     }
 
+    function openUatModal(it) {
+      const proof = it.proof || {};
+      const hasVid = Boolean(proof.video_url);
+      const shots = Array.isArray(proof.screenshots) && proof.screenshots.length
+        ? proof.screenshots
+        : (proof.screenshot_url ? [proof.screenshot_url] : []);
+      setCheckedSteps({});
+      setActiveShot(0);
+      setMediaTab(hasVid ? "video" : (shots.length ? "shots" : "video"));
+      setModal({ type: "uat", item: it });
+    }
+
     function renderModal() {
       if (!modal) return null;
       if (modal.type === "questions") {
@@ -239,11 +399,11 @@ export function apply(ctx) {
         return h("div", { className: "krh-backdrop", onClick: (e) => e.target === e.currentTarget && closeModal() },
           h("div", { className: "krh-modal sm" },
             h("div", { className: "krh-m-head" },
-              h("h2", null, `❓ Answer Questions — ${it.linear_id}`),
-              h("button", { className: "krh-btn sm", onClick: closeModal }, "Close"),
+              h("h2", null, t.questionsTitle(it.linear_id)),
+              h("button", { className: "krh-btn sm", onClick: closeModal }, t.close),
             ),
             h("div", { className: "krh-m-body" },
-              h("div", { style: { fontWeight: 500 } }, it.title),
+              h("div", { style: { fontWeight: 600 } }, it.title),
               ...qs.map((q, i) => h("div", { key: i },
                 h("label", { style: { display: "block", fontSize: "13px", marginBottom: "4px" } }, `${i + 1}. ${q}`),
                 h("textarea", {
@@ -252,13 +412,13 @@ export function apply(ctx) {
                 }),
               )),
               h("input", {
-                className: "krh-input", placeholder: "Optional proof link (screenshot/video URL)",
+                className: "krh-input", placeholder: t.proofPlaceholder,
                 value: proofLink, onChange: (e) => setProofLink(e.target.value),
               }),
               restate ? renderRichBox(restate) : null,
               h("div", { className: "krh-actions" },
-                h("button", { className: "krh-btn solid", onClick: () => doAnswer(it, false) }, `Confirm with ${assistant}`),
-                restate ? h("button", { className: "krh-btn ok", onClick: () => doAnswer(it, true) }, "Yes, Submit & Unblock") : null,
+                h("button", { className: "krh-btn solid", onClick: () => doAnswer(it, false) }, t.confirmWith(assistant)),
+                restate ? h("button", { className: "krh-btn ok", onClick: () => doAnswer(it, true) }, t.submitUnblock) : null,
               ),
             ),
           ),
@@ -266,18 +426,19 @@ export function apply(ctx) {
       }
       if (modal.type === "quote") {
         const it = modal.item;
+        const eur = Number(it.billing_eur || 0).toFixed(0);
         return h("div", { className: "krh-backdrop", onClick: (e) => e.target === e.currentTarget && closeModal() },
           h("div", { className: "krh-modal sm" },
             h("div", { className: "krh-m-head" },
-              h("h2", null, `💰 Quote Approval — ${it.linear_id}`),
-              h("button", { className: "krh-btn sm", onClick: closeModal }, "Close"),
+              h("h2", null, t.quoteTitle(it.linear_id)),
+              h("button", { className: "krh-btn sm", onClick: closeModal }, t.close),
             ),
             h("div", { className: "krh-m-body" },
               h("div", { style: { fontWeight: 600 } }, it.title),
-              renderRichBox(it.quote_message || `Estimated price: €${Number(it.billing_eur || 0).toFixed(0)}`),
+              renderRichBox(it.quote_message || `€${eur}`),
               h("div", { className: "krh-actions" },
-                h("button", { className: "krh-btn ok", onClick: () => doQuoteApprove(it) }, `Approve €${Number(it.billing_eur || 0).toFixed(0)} & Start Work`),
-                h("button", { className: "krh-btn", onClick: closeModal }, "Not Now"),
+                h("button", { className: "krh-btn ok", onClick: () => doQuoteApprove(it) }, t.approveQuote(eur)),
+                h("button", { className: "krh-btn", onClick: closeModal }, t.notNow),
               ),
             ),
           ),
@@ -286,44 +447,94 @@ export function apply(ctx) {
       if (modal.type === "uat") {
         const it = modal.item;
         const proof = it.proof || {};
+        const vidUrl = resolveMediaUrl(proof.video_url, settings.baseUrl);
+        const shots = (Array.isArray(proof.screenshots) && proof.screenshots.length
+          ? proof.screenshots
+          : (proof.screenshot_url ? [proof.screenshot_url] : [])
+        ).map((u) => resolveMediaUrl(u, settings.baseUrl)).filter(Boolean);
+
+        const steps = (Array.isArray(it.checklist) && it.checklist.length)
+          ? it.checklist
+          : [
+              { de: "Staging öffnen und die Änderung prüfen.", en: "Open Staging and verify the change." },
+              { de: "Freigeben oder Änderungen anfragen.", en: "Approve for Production or Request Changes." },
+            ];
+        const doneCount = steps.reduce((acc, _, idx) => acc + (checkedSteps[idx] ? 1 : 0), 0);
+
         return h("div", { className: "krh-backdrop", onClick: (e) => e.target === e.currentTarget && closeModal() },
           h("div", { className: "krh-modal" },
             h("div", { className: "krh-m-head" },
-              h("h2", null, `🧪 Review & Test — ${it.linear_id}`),
+              h("h2", null, t.uatTitle(it.linear_id)),
               h("div", { className: "krh-actions" },
-                board && board.staging_url ? h("a", { className: "krh-btn sm", href: board.staging_url, target: "_blank", style: { textDecoration: "none" } }, "Open Staging ↗") : null,
-                h("button", { className: "krh-btn sm", onClick: closeModal }, "Close"),
+                board && board.staging_url ? h("a", { className: "krh-btn sm", href: board.staging_url, target: "_blank", style: { textDecoration: "none" } }, t.openStaging) : null,
+                h("button", { className: "krh-btn sm", onClick: closeModal }, t.close),
               ),
             ),
             h("div", { className: "krh-m-body" },
+              h("div", { style: { fontWeight: 600, fontSize: "15px" } }, it.title),
               h("div", { className: "krh-uat-grid" },
-                h("div", null,
+                // Left column: Video + Screenshot gallery
+                h("div", { style: { display: "flex", flexDirection: "column", gap: "8px" } },
+                  (vidUrl && shots.length) ? h("div", { className: "krh-actions" },
+                    h("button", { className: `krh-btn sm ${mediaTab === "video" ? "solid" : ""}`, onClick: () => setMediaTab("video") }, t.videoTab),
+                    h("button", { className: `krh-btn sm ${mediaTab === "shots" ? "solid" : ""}`, onClick: () => setMediaTab("shots") }, t.shotsTab(shots.length)),
+                  ) : null,
                   h("div", { className: "krh-media" },
-                    proof.video_url
-                      ? h("video", { controls: true, playsInline: true, src: proof.video_url })
-                      : proof.screenshot_url
-                        ? h("img", { src: proof.screenshot_url, alt: "Verification screenshot" })
-                        : "No verification video attached yet.",
+                    (mediaTab === "video" && vidUrl)
+                      ? h("video", { controls: true, playsInline: true, src: vidUrl })
+                      : shots.length
+                        ? h("img", { src: shots[activeShot] || shots[0], alt: `${it.linear_id} screenshot` })
+                        : h("div", { style: { maxWidth: "300px", lineHeight: 1.5 } }, t.noProofYet),
                   ),
+                  (shots.length > 1 && (mediaTab === "shots" || !vidUrl)) ? h("div", { className: "krh-thumbs" },
+                    ...shots.map((src, idx) => h("img", {
+                      key: idx,
+                      src,
+                      className: `krh-thumb ${idx === activeShot ? "active" : ""}`,
+                      onClick: () => setActiveShot(idx),
+                    })),
+                  ) : null,
+                  proof.summary ? h("div", { style: { fontSize: "12px", opacity: 0.75, lineHeight: 1.45 } }, proof.summary) : null,
                 ),
-                h("div", { style: { display: "flex", flexDirection: "column", gap: "10px" } },
-                  h("div", { style: { fontWeight: 600 } }, it.title),
-                  renderRichBox(it.uat_guide || "Please test on Staging."),
+                // Right column: Interactive Checklist + Decisions
+                h("div", { style: { display: "flex", flexDirection: "column", gap: "12px" } },
+                  h("div", { className: "krh-progress" },
+                    h("strong", null, t.checklistHeader),
+                    h("span", null, t.checkedOf(doneCount, steps.length)),
+                  ),
+                  h("div", { className: "krh-check-list" },
+                    ...steps.map((step, idx) => {
+                      const isDone = Boolean(checkedSteps[idx]);
+                      const primary = isGerman ? (step.de || step.en) : (step.en || step.de);
+                      const secondary = (showEnSub && step.en && step.en !== primary) ? step.en : "";
+                      return h("div", {
+                        key: idx,
+                        className: `krh-check-item ${isDone ? "done" : ""}`,
+                        onClick: () => setCheckedSteps({ ...checkedSteps, [idx]: !isDone }),
+                      },
+                        h("div", { className: "krh-check-box" }, isDone ? "✓" : ""),
+                        h("div", { style: { flex: 1, fontSize: "13px", lineHeight: 1.4 } },
+                          h("div", null, `${idx + 1}. ${primary}`),
+                          secondary ? h("div", { className: "krh-sub-en" }, `EN: ${secondary}`) : null,
+                        ),
+                      );
+                    }),
+                  ),
                   h("div", { className: "krh-actions" },
-                    h("button", { className: "krh-btn ok", onClick: () => doUat(it, "approve", true) }, "✅ Approve for Production"),
-                    h("button", { className: "krh-btn warn", onClick: () => setShowKick(true) }, "Request Changes"),
+                    h("button", { className: "krh-btn ok", onClick: () => doUat(it, "approve", true) }, t.approveProd),
+                    h("button", { className: "krh-btn warn", onClick: () => setShowKick(!showKick) }, t.requestChanges),
                     h("button", {
                       className: "krh-btn",
                       onClick: () => { closeModal(); setFormText(`Found while testing ${it.linear_id}: `); setModal({ type: "assistant", mode: "intake" }); },
-                    }, "+ Separate Bug"),
+                    }, t.separateBug),
                   ),
-                  showKick ? h("div", { style: { display: "flex", flexDirection: "column", gap: "8px", borderTop: "1px solid var(--border, #e5e7eb)", paddingTop: "10px" } },
-                    h("textarea", { className: "krh-input", rows: 3, placeholder: "What still needs to be fixed on this ticket?", value: formText, onChange: (e) => setFormText(e.target.value) }),
-                    h("input", { className: "krh-input", placeholder: "Proof link (screenshot/video URL)", value: proofLink, onChange: (e) => setProofLink(e.target.value) }),
+                  showKick ? h("div", { style: { display: "flex", flexDirection: "column", gap: "8px", borderTop: "1px solid rgba(148,163,184,0.22)", paddingTop: "10px" } },
+                    h("textarea", { className: "krh-input", rows: 3, placeholder: t.kickPlaceholder, value: formText, onChange: (e) => setFormText(e.target.value) }),
+                    h("input", { className: "krh-input", placeholder: t.proofPlaceholder, value: proofLink, onChange: (e) => setProofLink(e.target.value) }),
                     restate ? renderRichBox(restate) : null,
                     h("div", { className: "krh-actions" },
-                      h("button", { className: "krh-btn solid sm", onClick: () => doUat(it, "request_changes", false) }, `Confirm with ${assistant}`),
-                      restate ? h("button", { className: "krh-btn warn sm", onClick: () => doUat(it, "request_changes", true) }, "Yes, Send Back to Backlog") : null,
+                      h("button", { className: "krh-btn solid sm", onClick: () => doUat(it, "request_changes", false) }, t.confirmWith(assistant)),
+                      restate ? h("button", { className: "krh-btn warn sm", onClick: () => doUat(it, "request_changes", true) }, t.sendBackBacklog) : null,
                     ),
                   ) : null,
                 ),
@@ -337,80 +548,94 @@ export function apply(ctx) {
       return h("div", { className: "krh-backdrop", onClick: (e) => e.target === e.currentTarget && closeModal() },
         h("div", { className: "krh-modal sm" },
           h("div", { className: "krh-m-head" },
-            h("h2", null, `💬 Ask ${assistant}`),
-            h("button", { className: "krh-btn sm", onClick: closeModal }, "Close"),
+            h("h2", null, t.askTitle(assistant)),
+            h("button", { className: "krh-btn sm", onClick: closeModal }, t.close),
           ),
           h("div", { className: "krh-m-body" },
             h("div", { className: "krh-actions" },
-              h("button", { className: `krh-btn sm ${!isHowTo ? "solid" : ""}`, onClick: () => { setRestate(""); setHowtoOut(""); setModal({ type: "assistant", mode: "intake" }); } }, "Report Bug / Request Change"),
-              h("button", { className: `krh-btn sm ${isHowTo ? "solid" : ""}`, onClick: () => { setRestate(""); setHowtoOut(""); setModal({ type: "assistant", mode: "howto" }); } }, "How-To Guide"),
+              h("button", { className: `krh-btn sm ${!isHowTo ? "solid" : ""}`, onClick: () => { setRestate(""); setHowtoOut(""); setModal({ type: "assistant", mode: "intake" }); } }, t.tabIntake),
+              h("button", { className: `krh-btn sm ${isHowTo ? "solid" : ""}`, onClick: () => { setRestate(""); setHowtoOut(""); setModal({ type: "assistant", mode: "howto" }); } }, t.tabHowto),
             ),
             h("textarea", {
               className: "krh-input", rows: 3, value: formText,
-              placeholder: isHowTo ? "Ask how to do something in the app…" : "Describe the bug or change you need…",
+              placeholder: isHowTo ? t.howtoPlaceholder : t.intakePlaceholder,
               onChange: (e) => setFormText(e.target.value),
             }),
-            !isHowTo ? h("input", { className: "krh-input", placeholder: "Optional proof link (screenshot/video URL)", value: proofLink, onChange: (e) => setProofLink(e.target.value) }) : null,
-            restate ? h("div", { className: "krh-box" }, restate) : null,
+            !isHowTo ? h("input", { className: "krh-input", placeholder: t.proofPlaceholder, value: proofLink, onChange: (e) => setProofLink(e.target.value) }) : null,
+            restate ? renderRichBox(restate) : null,
             howtoOut ? renderRichBox(howtoOut) : null,
             isHowTo
-              ? h("button", { className: "krh-btn solid", onClick: doHowTo }, "Get Step-by-Step Guide")
+              ? h("button", { className: "krh-btn solid", onClick: doHowTo }, t.getGuide)
               : h("div", { className: "krh-actions" },
-                  h("button", { className: "krh-btn solid", onClick: () => doIntake(false) }, `Confirm in ${assistant}'s Own Words`),
-                  restate ? h("button", { className: "krh-btn ok", onClick: () => doIntake(true) }, "Yes, Create Ticket") : null,
+                  h("button", { className: "krh-btn solid", onClick: () => doIntake(false) }, t.confirmOwnWords(assistant)),
+                  restate ? h("button", { className: "krh-btn ok", onClick: () => doIntake(true) }, t.createTicket) : null,
                 ),
           ),
         ),
       );
     }
 
+    const langBadgeText = effectiveMode === "de_en" ? "DE + EN" : (effectiveMode === "de" ? "DE" : "EN");
+
     return h("section", { className: "krh-page" },
       h("header", { className: "krh-head" },
         h("div", { className: "krh-title-row" },
           h("h1", null, (board && board.display_name) || "Delivery Hub"),
-          h("span", { className: "krh-pill" }, `Assistant: ${assistant}`),
-          h("span", { className: "krh-pill" }, board && board.buzz_locale === "de_en" ? "DE + EN" : "EN"),
+          h("span", { className: "krh-pill" }, `${t.assistant}: ${assistant}`),
+          h("button", {
+            className: `krh-pill ${serverLocale === "de_en" ? "click" : ""}`,
+            onClick: cycleLang,
+            title: serverLocale === "de_en" ? "Switch DE+EN / DE / EN" : "English",
+          }, langBadgeText),
         ),
         h("div", { className: "krh-actions" },
-          h("button", { className: "krh-btn solid", onClick: () => setModal({ type: "assistant", mode: "intake" }) }, `+ New Request / Ask ${assistant}`),
-          h("button", { className: "krh-btn", onClick: refresh }, loading ? "Loading…" : "Refresh"),
-          h("button", { className: "krh-btn", onClick: openSettings }, "Settings"),
+          h("button", { className: "krh-btn solid", onClick: () => setModal({ type: "assistant", mode: "intake" }) }, t.newReq(assistant)),
+          h("button", { className: "krh-btn", onClick: refresh }, loading ? t.loading : t.refresh),
+          h("button", { className: "krh-btn", onClick: openSettings }, t.settings),
         ),
       ),
-      err ? h("div", { className: "krh-box" }, `Could not load Delivery Hub: ${err}`) : null,
+      err ? h("div", { className: "krh-box" }, err) : null,
       h("div", { className: "krh-board" },
         h("div", { className: "krh-col" },
-          h("div", { className: "krh-col-h" }, h("span", null, "Needs You"), h("span", null, String(cols.needs_you.length))),
+          h("div", { className: "krh-col-h" }, h("span", null, t.colNeeds), h("span", null, String(cols.needs_you.length))),
           ...cols.needs_you.map((it) => h("div", { key: it.linear_id, className: "krh-card" },
-            h("div", { className: "krh-card-top" }, h("span", null, it.linear_id), h("span", null, it.kind === "quote" ? `💰 €${Number(it.billing_eur || 0).toFixed(0)}` : "❓ Questions")),
+            h("div", { className: "krh-card-top" }, h("span", null, it.linear_id), h("span", null, it.kind === "quote" ? `💰 €${Number(it.billing_eur || 0).toFixed(0)}` : t.questionsBadge)),
             h("div", { className: "krh-card-title" }, it.title),
             h("button", {
               className: `krh-btn sm ${it.kind === "quote" ? "warn" : "solid"}`,
               onClick: () => setModal({ type: it.kind === "quote" ? "quote" : "questions", item: it }),
-            }, it.kind === "quote" ? "Review Quote" : "Answer Questions"),
+            }, it.kind === "quote" ? t.reviewQuote : t.answerQuestions),
           )),
+          !cols.needs_you.length ? h("div", { style: { fontSize: "12px", opacity: 0.6, padding: "6px 0" } }, t.emptyCol) : null,
         ),
         h("div", { className: "krh-col" },
-          h("div", { className: "krh-col-h" }, h("span", null, "In Progress"), h("span", null, String(cols.in_progress.length))),
+          h("div", { className: "krh-col-h" }, h("span", null, t.colProg), h("span", null, String(cols.in_progress.length))),
           ...cols.in_progress.map((it) => h("div", { key: it.linear_id, className: "krh-card" },
-            h("div", { className: "krh-card-top" }, h("span", null, it.linear_id), h("span", null, "In Progress")),
+            h("div", { className: "krh-card-top" }, h("span", null, it.linear_id), h("span", null, t.inProgress)),
             h("div", { className: "krh-card-title" }, it.title),
           )),
+          !cols.in_progress.length ? h("div", { style: { fontSize: "12px", opacity: 0.6, padding: "6px 0" } }, t.emptyCol) : null,
         ),
         h("div", { className: "krh-col" },
-          h("div", { className: "krh-col-h" }, h("span", null, "Ready for Your Review"), h("span", null, String(cols.ready_for_review.length))),
-          ...cols.ready_for_review.map((it) => h("div", { key: it.linear_id, className: "krh-card" },
-            h("div", { className: "krh-card-top" }, h("span", null, it.linear_id), h("span", null, it.proof && it.proof.video_url ? "🎬 Video" : "🧪 Staging")),
-            h("div", { className: "krh-card-title" }, it.title),
-            h("button", { className: "krh-btn ok sm", onClick: () => setModal({ type: "uat", item: it }) }, "Review & Test"),
-          )),
+          h("div", { className: "krh-col-h" }, h("span", null, t.colRev), h("span", null, String(cols.ready_for_review.length))),
+          ...cols.ready_for_review.map((it) => {
+            const p = it.proof || {};
+            const badge = p.video_url ? t.videoReady : ((p.screenshots && p.screenshots.length) || p.screenshot_url ? t.shotsReady : t.stagingBadge);
+            return h("div", { key: it.linear_id, className: "krh-card" },
+              h("div", { className: "krh-card-top" }, h("span", null, it.linear_id), h("span", null, badge)),
+              h("div", { className: "krh-card-title" }, it.title),
+              h("button", { className: "krh-btn ok sm", onClick: () => openUatModal(it) }, t.reviewAndTest),
+            );
+          }),
+          !cols.ready_for_review.length ? h("div", { style: { fontSize: "12px", opacity: 0.6, padding: "6px 0" } }, t.emptyCol) : null,
         ),
         h("div", { className: "krh-col" },
-          h("div", { className: "krh-col-h" }, h("span", null, "Live"), h("span", null, String(cols.live.length))),
+          h("div", { className: "krh-col-h" }, h("span", null, t.colLive), h("span", null, String(cols.live.length))),
           ...cols.live.map((it) => h("div", { key: it.linear_id, className: "krh-card" },
-            h("div", { className: "krh-card-top" }, h("span", null, it.linear_id), h("span", null, it.status_label || "Live")),
+            h("div", { className: "krh-card-top" }, h("span", null, it.linear_id), h("span", null, it.status_label === "Live" ? t.liveLabel : t.approvedProd)),
             h("div", { className: "krh-card-title" }, it.title),
           )),
+          !cols.live.length ? h("div", { style: { fontSize: "12px", opacity: 0.6, padding: "6px 0" } }, t.emptyCol) : null,
         ),
       ),
       renderModal(),
@@ -420,6 +645,7 @@ export function apply(ctx) {
   function SettingsCard() {
     const initial = loadSettings();
     const [clientSlug, setClientSlug] = React.useState(initial.clientSlug);
+    const [portalToken, setPortalToken] = React.useState(initial.portalToken || "");
     const [baseUrl, setBaseUrl] = React.useState(initial.baseUrl);
     const [saved, setSaved] = React.useState(false);
 
@@ -428,13 +654,16 @@ export function apply(ctx) {
       h("label", null, "Client slug (e.g. leadtunnel, vivavolt, autopilot, driveoz)",
         h("input", { className: "krh-input", style: { marginTop: "4px" }, value: clientSlug, onChange: (e) => { setClientSlug(e.target.value); setSaved(false); } }),
       ),
+      h("label", null, "Client Portal Access Key (from Mission Control → Manage)",
+        h("input", { className: "krh-input", type: "password", placeholder: "krp_...", style: { marginTop: "4px" }, value: portalToken, onChange: (e) => { setPortalToken(e.target.value); setSaved(false); } }),
+      ),
       h("label", null, "Hyperion Control Plane URL",
         h("input", { className: "krh-input", style: { marginTop: "4px" }, value: baseUrl, onChange: (e) => { setBaseUrl(e.target.value); setSaved(false); } }),
       ),
       h("div", { className: "krh-actions" },
         h("button", {
           className: "krh-btn solid sm",
-          onClick: () => { saveSettings({ clientSlug: clientSlug.trim() || "leadtunnel", baseUrl: baseUrl.trim().replace(/\/+$/, "") || DEFAULT_BASE_URL }); setSaved(true); },
+          onClick: () => { saveSettings({ clientSlug: clientSlug.trim() || "leadtunnel", portalToken: portalToken.trim(), baseUrl: baseUrl.trim().replace(/\/+$/, "") || DEFAULT_BASE_URL }); setSaved(true); },
         }, "Save"),
         saved ? h("span", { style: { fontSize: "12px", color: "#16a34a" } }, "✅ Saved") : null,
       ),
