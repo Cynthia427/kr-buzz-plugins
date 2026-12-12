@@ -22,13 +22,16 @@ const CSS = `
 .krh-col-h { display: flex; justify-content: space-between; align-items: center; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.7; padding-bottom: 6px; border-bottom: 1px solid var(--border, #e5e7eb); }
 .krh-card { border: 1px solid var(--border, #e5e7eb); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
 .krh-card-top { display: flex; justify-content: space-between; font-size: 11px; opacity: 0.7; }
-.krh-card-title { font-size: 13px; font-weight: 500; line-height: 1.35; }
-.krh-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); display: flex; align-items: center; justify-content: center; z-index: 9999; padding: 16px; }
-.krh-modal { background: var(--surface, #ffffff); color: var(--ink, #111827); border: 1px solid var(--border, #e5e7eb); border-radius: 14px; width: min(860px, 95vw); max-height: 88vh; overflow-y: auto; box-shadow: 0 24px 60px rgba(0,0,0,0.28); }
+.krh-card-title { font-size: 13px; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; word-break: break-word; }
+.krh-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.62); backdrop-filter: blur(2px); display: flex; align-items: center; justify-content: center; z-index: 9999; padding: 16px; }
+.krh-modal { background: var(--surface, #181a1f); color: var(--text, #f3f4f6); border: 1px solid var(--border, rgba(255,255,255,0.16)); border-radius: 14px; width: min(860px, 95vw); max-height: 88vh; overflow-y: auto; box-shadow: 0 24px 60px rgba(0,0,0,0.55); }
 .krh-modal.sm { width: min(560px, 95vw); }
-.krh-m-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--border, #e5e7eb); }
-.krh-m-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
-.krh-m-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+.krh-m-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--border, rgba(255,255,255,0.12)); }
+.krh-m-head h2 { margin: 0; font-size: 15px; font-weight: 600; color: inherit; }
+.krh-m-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; color: inherit; }
+.krh-btn { border: 1px solid var(--border, rgba(148,163,184,0.35)); background: rgba(127,127,127,0.12); color: inherit; padding: 6px 12px; border-radius: 99px; font-size: 13px; font-weight: 500; cursor: pointer; }
+.krh-btn.solid { background: #2563eb; color: #fff; border-color: #2563eb; }
+.krh-input { width: 100%; border: 1px solid var(--border, rgba(148,163,184,0.35)); border-radius: 8px; padding: 8px 10px; font-family: inherit; font-size: 13px; background: rgba(127,127,127,0.08); color: inherit; box-sizing: border-box; }
 .krh-uat-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; }
 @media (max-width: 760px) { .krh-uat-grid { grid-template-columns: 1fr; } .krh-board { grid-template-columns: 1fr; } }
 .krh-media { background: #0f172a; border-radius: 10px; min-height: 220px; display: flex; align-items: center; justify-content: center; overflow: hidden; color: #94a3b8; font-size: 13px; }
@@ -38,19 +41,32 @@ const CSS = `
 .krh-settings { display: flex; flex-direction: column; gap: 12px; max-width: 480px; }
 `;
 
+function detectSlugFromHost() {
+  try {
+    const host = String(window.location && window.location.hostname || "").toLowerCase();
+    for (const known of ["leadtunnel", "vivavolt", "autopilot", "driveoz"]) {
+      if (host.includes(known)) return known;
+    }
+  } catch {
+    // ignore
+  }
+  return "leadtunnel";
+}
+
 function loadSettings() {
+  const fallbackSlug = detectSlugFromHost();
   try {
     const raw = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "null");
     if (raw && typeof raw === "object") {
       return {
-        clientSlug: String(raw.clientSlug || "leadtunnel").trim() || "leadtunnel",
+        clientSlug: String(raw.clientSlug || fallbackSlug).trim() || fallbackSlug,
         baseUrl: String(raw.baseUrl || DEFAULT_BASE_URL).trim().replace(/\/+$/, "") || DEFAULT_BASE_URL,
       };
     }
   } catch {
     // ignore storage errors
   }
-  return { clientSlug: "leadtunnel", baseUrl: DEFAULT_BASE_URL };
+  return { clientSlug: fallbackSlug, baseUrl: DEFAULT_BASE_URL };
 }
 
 function saveSettings(next) {
@@ -148,6 +164,21 @@ export function apply(ctx) {
     const assistant = (board && board.assistant) || "Assistant";
     const cols = (board && board.columns) || { needs_you: [], in_progress: [], ready_for_review: [], live: [] };
 
+    function renderRichBox(text) {
+      const lines = String(text || "").split("\n");
+      return h("div", { className: "krh-box" },
+        ...lines.map((line, idx) => {
+          if (line.trim() === "---") return h("hr", { key: idx, style: { border: 0, borderTop: "1px solid rgba(148,163,184,0.28)", margin: "10px 0" } });
+          const parts = line.split(/(\*\*[^*]+\*\*)/g).map((seg, j) =>
+            seg.startsWith("**") && seg.endsWith("**")
+              ? h("strong", { key: j }, seg.slice(2, -2))
+              : seg
+          );
+          return h("div", { key: idx, style: { minHeight: line.trim() ? "auto" : "8px" } }, ...parts);
+        })
+      );
+    }
+
     async function doAnswer(item, confirm) {
       const qs = item.questions || ["Answer"];
       const list = qs.map((_, i) => (answers[i] || "").trim() ? `Q${i + 1}: ${answers[i].trim()}` : "").filter(Boolean);
@@ -224,7 +255,7 @@ export function apply(ctx) {
                 className: "krh-input", placeholder: "Optional proof link (screenshot/video URL)",
                 value: proofLink, onChange: (e) => setProofLink(e.target.value),
               }),
-              restate ? h("div", { className: "krh-box" }, restate) : null,
+              restate ? renderRichBox(restate) : null,
               h("div", { className: "krh-actions" },
                 h("button", { className: "krh-btn solid", onClick: () => doAnswer(it, false) }, `Confirm with ${assistant}`),
                 restate ? h("button", { className: "krh-btn ok", onClick: () => doAnswer(it, true) }, "Yes, Submit & Unblock") : null,
@@ -243,7 +274,7 @@ export function apply(ctx) {
             ),
             h("div", { className: "krh-m-body" },
               h("div", { style: { fontWeight: 600 } }, it.title),
-              h("div", { className: "krh-box" }, it.quote_message || `Estimated price: €${Number(it.billing_eur || 0).toFixed(0)}`),
+              renderRichBox(it.quote_message || `Estimated price: €${Number(it.billing_eur || 0).toFixed(0)}`),
               h("div", { className: "krh-actions" },
                 h("button", { className: "krh-btn ok", onClick: () => doQuoteApprove(it) }, `Approve €${Number(it.billing_eur || 0).toFixed(0)} & Start Work`),
                 h("button", { className: "krh-btn", onClick: closeModal }, "Not Now"),
@@ -277,7 +308,7 @@ export function apply(ctx) {
                 ),
                 h("div", { style: { display: "flex", flexDirection: "column", gap: "10px" } },
                   h("div", { style: { fontWeight: 600 } }, it.title),
-                  h("div", { className: "krh-box" }, it.uat_guide || "Please test on Staging."),
+                  renderRichBox(it.uat_guide || "Please test on Staging."),
                   h("div", { className: "krh-actions" },
                     h("button", { className: "krh-btn ok", onClick: () => doUat(it, "approve", true) }, "✅ Approve for Production"),
                     h("button", { className: "krh-btn warn", onClick: () => setShowKick(true) }, "Request Changes"),
@@ -289,7 +320,7 @@ export function apply(ctx) {
                   showKick ? h("div", { style: { display: "flex", flexDirection: "column", gap: "8px", borderTop: "1px solid var(--border, #e5e7eb)", paddingTop: "10px" } },
                     h("textarea", { className: "krh-input", rows: 3, placeholder: "What still needs to be fixed on this ticket?", value: formText, onChange: (e) => setFormText(e.target.value) }),
                     h("input", { className: "krh-input", placeholder: "Proof link (screenshot/video URL)", value: proofLink, onChange: (e) => setProofLink(e.target.value) }),
-                    restate ? h("div", { className: "krh-box" }, restate) : null,
+                    restate ? renderRichBox(restate) : null,
                     h("div", { className: "krh-actions" },
                       h("button", { className: "krh-btn solid sm", onClick: () => doUat(it, "request_changes", false) }, `Confirm with ${assistant}`),
                       restate ? h("button", { className: "krh-btn warn sm", onClick: () => doUat(it, "request_changes", true) }, "Yes, Send Back to Backlog") : null,
@@ -321,7 +352,7 @@ export function apply(ctx) {
             }),
             !isHowTo ? h("input", { className: "krh-input", placeholder: "Optional proof link (screenshot/video URL)", value: proofLink, onChange: (e) => setProofLink(e.target.value) }) : null,
             restate ? h("div", { className: "krh-box" }, restate) : null,
-            howtoOut ? h("div", { className: "krh-box" }, howtoOut) : null,
+            howtoOut ? renderRichBox(howtoOut) : null,
             isHowTo
               ? h("button", { className: "krh-btn solid", onClick: doHowTo }, "Get Step-by-Step Guide")
               : h("div", { className: "krh-actions" },
