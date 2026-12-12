@@ -7,6 +7,11 @@ const DEFAULT_BASE_URL = "https://hyperion-control-plane-cneo54h3jq-ew.a.run.app
 const STORAGE_KEY = "kr.hyperion.delivery.settings.v2";
 const SIGNIN_KIND = 30315;
 const SIGNIN_D = "kr.hyperion.delivery.signin";
+const KNOWN_AGENT_PUBKEYS = {
+  leadtunnel: "34b743d1a6e8020551d387c5d470e59e015387cc65fcfe5f30121e802302815d",
+  autopilot: "50c6ce26954abbd6095a3b45c7a9bb3c22ec41e23e11159c3702120eb46e7ef8",
+  vivavolt: "bbdc072023fcd24078ec18efacb948bdda8b324f6d44bdd2ff4abbc1dbf05aeb",
+};
 
 const CSS = `
 .krh-wrap { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; padding: var(--space-panel-inset, 16px); gap: 12px; font-family: inherit; }
@@ -377,18 +382,35 @@ function createAuthApi(host, relay) {
     return { data: JSON.parse(r.text || "{}"), meta };
   }
 
+  function resolveChannelId(rawInput) {
+    const clean = String(rawInput || "").trim().replace(/^#/, "");
+    if (/^[0-9a-f-]{32,40}$/i.test(clean)) return clean;
+    try {
+      const snap = relay && relay.snapshot && relay.snapshot();
+      const s = snap && snap.session;
+      const chList = (s && s.channels && typeof s.channels.snapshot === "function" && s.channels.snapshot()) || [];
+      const arr = Array.isArray(chList) ? chList : Object.values(chList || {});
+      const wanted = clean.toLowerCase() || "qa-review";
+      const hit = arr.find((c) => c && String(c.name || "").toLowerCase() === wanted)
+        || arr.find((c) => c && String(c.name || "").toLowerCase().includes("qa"));
+      if (hit && hit.id) return String(hit.id);
+    } catch { /* ignore */ }
+    return clean;
+  }
+
   function sendBuzzChat(channelId, text, ticketId, agentPubkey) {
     try {
-      if (!relay || !channelId || !text.trim()) return { ok: false };
+      const resolvedCh = resolveChannelId(channelId);
+      if (!relay || !resolvedCh || !text.trim()) return { ok: false };
       const snap = relay.snapshot();
       if (!snap || snap.status !== "ready" || !snap.session || !snap.session.outbox) return { ok: false };
       const outbox = snap.session.outbox;
       if (typeof outbox.supports !== "function" || !outbox.supports(9)) return { ok: false };
       const createdAt = Math.floor(Date.now() / 1000);
-      const tags = [["h", channelId], ["t", ticketId]];
+      const tags = [["h", resolvedCh], ["t", ticketId]];
       if (agentPubkey && /^[0-9a-f]{64}$/.test(agentPubkey)) tags.push(["p", agentPubkey]);
       const id = outbox.send({ kind: 9, content: text.trim(), tags });
-      return { ok: true, id, channelId, createdAt };
+      return { ok: true, id, channelId: resolvedCh, createdAt };
     } catch {
       return { ok: false };
     }
@@ -637,14 +659,15 @@ export function apply(ctx) {
       const prompt = isSummarize
         ? `@${assistant} summarize ${item.linear_id} (${item.title}). Please answer in ${langName}.`
         : `@${assistant} ${text} (${item.linear_id}). Please answer in ${langName}.`;
+      const effectiveAgentPk = settings.agentPubkey || KNOWN_AGENT_PUBKEYS[slug] || "";
       appendThread(item.linear_id, { me: true, text: isSummarize ? t.summarize : text });
-      const sent = api.sendBuzzChat(settings.channelId, prompt, item.linear_id, settings.agentPubkey);
+      const sent = api.sendBuzzChat(settings.channelId || "qa-review", prompt, item.linear_id, effectiveAgentPk);
       if (!sent.ok) {
         appendThread(item.linear_id, { note: true, text: t.notConnectedChat(assistant) });
         return;
       }
       appendThread(item.linear_id, { note: true, text: t.alsoPosted(assistant) });
-      api.watchBuzzReply(sent, item.linear_id, settings.agentPubkey, (replyText) => {
+      api.watchBuzzReply(sent, item.linear_id, effectiveAgentPk, (replyText) => {
         if (replyText) appendThread(item.linear_id, { me: false, text: replyText });
       });
     }
