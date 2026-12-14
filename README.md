@@ -1,15 +1,20 @@
-# Delivery Hub (Buzz Plugin)
+# KreativReason Hyperion Delivery Hub (Buzz Plugin)
 
-Native Buzz `apiVersion: 1` plugin for KreativReason clients.
+- **Source of truth:** `kr-hyperion` (`main` branch, `buzz-plugin/hyperion-delivery/`)
+- **Client install URL:** https://github.com/Cynthia427/kr-buzz-plugins
 
-## Features
-- **4-column native Buzz workspace page (`Delivery Hub`)** right in the Buzz sidebar (`Needs You` · `In Progress` · `Ready for Your Review` · `Live`).
-- **Answer Questions Popup** (`Blocked (Client)`) with `in-your-own-words` confirmation before unblocking the team.
-- **Guided 2-Column Video UAT Modal** (`Awaiting Client Approval`) with agent verification video, staging link, DE+EN / EN test guide, **Approve for Production**, **Request Changes** (with proof + `in-your-own-words`), and **+ Separate Bug**.
-- **Quote Approval Popup** (`Needs Quote`) for 1-click client approval of per-ticket or change-order quotes.
-- **Ask Assistant Modal** (`in-your-own-words` ticket intake + step-by-step **How-To Guide** mode).
+## Zero-Config Setup
 
-## Install in Buzz Desktop
-1. Open **Buzz → Settings → Plugins → Manage plugins → Load from folder** (or **Add → Git repository**).
-2. Select `buzz-plugin/hyperion-delivery`.
-3. Enable **Delivery Hub**, then open **Settings → Plugins → Delivery Hub** and set your client slug (`leadtunnel`, `vivavolt`, `autopilot`, `driveoz`).
+Install the plugin in Buzz Desktop from `https://github.com/Cynthia427/kr-buzz-plugins`.
+Leave Channel ID, Assistant Pubkey, and Client Slug blank — the plugin automatically:
+
+1. Resolves the active community's `#qa-review` channel UUID from `session.channels.list()`.
+2. Resolves the client's assistant (`@Zeus`, `@Chanel`, or `@Sol`) from the `#qa-review` channel member list.
+3. Signs in via Buzz-native kind-30315 auth and loads the client's Delivery Hub board.
+
+## Tests
+
+```bash
+node --check buzz-plugin/hyperion-delivery/plugin.js
+node --test buzz-plugin/hyperion-delivery/plugin.test.mjs
+```

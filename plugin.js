@@ -4,13 +4,20 @@
 // Video + Screenshot Gallery, and interactive DE/EN UAT Checklists.
 
 const DEFAULT_BASE_URL = "https://hyperion-control-plane-cneo54h3jq-ew.a.run.app";
+const PLUGIN_VERSION = "2.2.0";
+const LATEST_MANIFEST_URL = "https://raw.githubusercontent.com/Cynthia427/kr-buzz-plugins/main/manifest.json";
 const STORAGE_KEY = "kr.hyperion.delivery.settings.v2";
+const THREAD_ROOTS_KEY = "kr.hyperion.delivery.roots.v1";
+const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+const ALLOWED_ATTACHMENT_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".webm", ".mov", ".pdf"]);
 const SIGNIN_KIND = 30315;
 const SIGNIN_D = "kr.hyperion.delivery.signin";
-const KNOWN_AGENT_PUBKEYS = {
-  leadtunnel: "34b743d1a6e8020551d387c5d470e59e015387cc65fcfe5f30121e802302815d",
-  autopilot: "50c6ce26954abbd6095a3b45c7a9bb3c22ec41e23e11159c3702120eb46e7ef8",
-  vivavolt: "bbdc072023fcd24078ec18efacb948bdda8b324f6d44bdd2ff4abbc1dbf05aeb",
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PUBKEY_RE = /^[0-9a-f]{64}$/i;
+const ASSISTANT_AVATARS = {
+  zeus: "⚡",
+  chanel: "✦",
+  sol: "☀",
 };
 
 const CSS = `
@@ -70,6 +77,20 @@ const CSS = `
 .krh-msg { padding: 8px 11px; border-radius: 9px; background: rgba(127,127,127,0.12); font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; }
 .krh-msg.me { background: rgba(37,99,235,0.2); align-self: flex-end; max-width: 90%; }
 .krh-msg-who { font-size: 10.5px; opacity: 0.65; margin-bottom: 3px; }
+.krh-working { display: flex; align-items: center; gap: 8px; padding: 8px 11px; border-radius: 9px; background: rgba(59,130,246,0.12); border: 1px solid rgba(59,130,246,0.3); font-size: 12.5px; }
+.krh-working-avatar { width: 22px; height: 22px; border-radius: 99px; background: rgba(59,130,246,0.25); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; animation: krh-pulse 1.4s ease-in-out infinite; flex-shrink: 0; }
+.krh-working-dots { display: inline-flex; gap: 3px; margin-left: 2px; }
+.krh-working-dot { width: 5px; height: 5px; border-radius: 99px; background: currentColor; opacity: 0.65; animation: krh-bounce 1.2s ease-in-out infinite; }
+.krh-working-dot:nth-child(2) { animation-delay: 0.2s; }
+.krh-working-dot:nth-child(3) { animation-delay: 0.4s; }
+@keyframes krh-pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.08); opacity: 0.72; } }
+@keyframes krh-bounce { 0%, 80%, 100% { transform: translateY(0); opacity: 0.45; } 40% { transform: translateY(-3px); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .krh-working-avatar, .krh-working-dot { animation: none !important; } }
+.krh-err-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 11px; border-radius: 9px; background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.35); font-size: 12px; }
+.krh-health { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--border, rgba(148,163,184,0.28)); font-size: 11px; }
+.krh-dot { width: 8px; height: 8px; border-radius: 99px; display: inline-block; }
+.krh-dot.ok { background: #22c55e; }
+.krh-dot.bad { background: #ef4444; }
 .krh-settings { display: flex; flex-direction: column; gap: 12px; max-width: 480px; }
 `;
 
@@ -118,7 +139,15 @@ const I18N = {
     cancel: "Abbrechen",
     soloHint: (a) => `Neue Fehler oder Wünsche? Schreib einfach @${a} im Solo-Chat — nur deine Firma sieht dieses Board.`,
     alsoPosted: (a) => `Auch im Buzz-Chat mit ${a} gepostet.`,
-    notConnectedChat: (a) => `Tipp: Hinterlege deine Kanal-ID in Einstellungen → Delivery Hub, damit Antworten direkt mit @${a} im Kanal synchronisiert werden.`,
+    notConnectedChat: (a) => `Buzz-Relay ist noch nicht bereit — Nachricht an @${a} konnte nicht gesendet werden.`,
+    noChannelResolved: "Kein #qa-review-Kanal in dieser Buzz-Community gefunden. Bitte Kanal-Mitgliedschaft aktualisieren.",
+    noAssistantResolved: (a) => `@${a} wurde in der Mitgliederliste von #qa-review nicht gefunden.`,
+    sendFailed: (a, reason) => `Nachricht an @${a} wurde vom Relay abgelehnt${reason ? ` (${reason})` : ""}.`,
+    noReply: (a) => `Noch keine Antwort von @${a} nach 45 s — prüfe den Buzz-Chat oder versuche es erneut.`,
+    working: (a, id) => `${a} liest ${id}…`,
+    continueInChannel: "Im Channel fortsetzen ↗",
+    attachFile: "📎 Datei anhängen",
+    retry: "Erneut versuchen",
     you: "Du",
   },
   en: {
@@ -165,7 +194,15 @@ const I18N = {
     cancel: "Cancel",
     soloHint: (a) => `New bug or request? Just chat with @${a} in Solo — you only ever see your own company's tasks.`,
     alsoPosted: (a) => `Also posted in your Buzz chat with ${a}.`,
-    notConnectedChat: (a) => `Tip: Add your Buzz channel ID in Settings → Delivery Hub to sync replies live with @${a}.`,
+    notConnectedChat: (a) => `Buzz relay is not ready yet — could not send to @${a}.`,
+    noChannelResolved: "No #qa-review channel found in the active Buzz community. Please refresh channel membership.",
+    noAssistantResolved: (a) => `@${a} was not found in #qa-review channel members.`,
+    sendFailed: (a, reason) => `Message to @${a} was refused or failed to deliver${reason ? ` (${reason})` : ""}.`,
+    noReply: (a) => `No reply from @${a} after 45 s — check Buzz chat or try again.`,
+    working: (a, id) => `${a} is reading ${id}…`,
+    continueInChannel: "Continue in channel ↗",
+    attachFile: "📎 Attach file",
+    retry: "Retry",
     you: "You",
   },
 };
@@ -181,7 +218,7 @@ function detectSlugFromHost() {
   } catch {
     // ignore
   }
-  return "leadtunnel";
+  return "";
 }
 
 function loadSettings() {
@@ -217,6 +254,238 @@ function resolveMediaUrl(rawUrl, baseUrl) {
   if (u.startsWith("http://") || u.startsWith("https://")) return u;
   if (u.startsWith("/")) return `${baseUrl}${u}`;
   return u;
+}
+
+export function getSessionChannels(relay) {
+  try {
+    const snap = relay && typeof relay.snapshot === "function" ? relay.snapshot() : null;
+    const s = snap && snap.session;
+    const ch = s && s.channels;
+    if (!ch) return [];
+    let raw = null;
+    if (typeof ch.list === "function") {
+      raw = ch.list();
+    } else if (typeof ch.snapshot === "function") {
+      raw = ch.snapshot();
+    }
+    if (!raw) return [];
+    if (Array.isArray(raw)) return raw.filter(Boolean);
+    if (Array.isArray(raw.channels)) return raw.channels.filter(Boolean);
+    return Object.values(raw).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+export function resolveChannelIdFromRelay(relay, rawInput) {
+  const channels = getSessionChannels(relay);
+  const validChannels = channels.filter((c) => c && typeof c.id === "string" && UUID_RE.test(c.id.trim()));
+  if (!validChannels.length) return "";
+  const clean = String(rawInput || "").trim().replace(/^#/, "");
+  if (UUID_RE.test(clean)) {
+    const exactId = validChannels.find((c) => c.id.trim().toLowerCase() === clean.toLowerCase());
+    if (exactId) return exactId.id.trim();
+  }
+  const exactQa = validChannels.find((c) => String(c.name || "").trim().toLowerCase() === "qa-review");
+  return exactQa ? exactQa.id.trim() : "";
+}
+
+export function resolveAgentPubkeyFromRelay(relay, channelId, assistantName, configuredPubkey) {
+  const cleanCfg = String(configuredPubkey || "").trim().toLowerCase();
+  const channels = getSessionChannels(relay);
+  const ch = channels.find((c) => c && String(c.id || "").trim().toLowerCase() === String(channelId || "").trim().toLowerCase()) || null;
+  const membersRaw = (ch && (Array.isArray(ch.members) ? ch.members : (Array.isArray(ch.memberPubkeys) ? ch.memberPubkeys : []))) || [];
+  const wanted = String(assistantName || "").trim().toLowerCase();
+
+  // When a pubkey is explicitly configured, NEVER fall back to name matching (impostor protection).
+  if (cleanCfg) {
+    if (!PUBKEY_RE.test(cleanCfg)) return "";
+    if (!membersRaw.length) return "";
+    const inMembers = membersRaw.some((m) => {
+      const pk = typeof m === "string" ? m : (m && (m.pubkey || m.id || ""));
+      return String(pk).trim().toLowerCase() === cleanCfg;
+    });
+    return inMembers ? cleanCfg : "";
+  }
+
+  let profiles = null;
+  try {
+    const snap = relay && typeof relay.snapshot === "function" ? relay.snapshot() : null;
+    const s = snap && snap.session;
+    if (s && s.profiles) {
+      profiles = typeof s.profiles.snapshot === "function" ? s.profiles.snapshot() : s.profiles;
+    }
+  } catch { /* ignore */ }
+
+  for (const m of membersRaw) {
+    const pk = String(typeof m === "string" ? m : (m && (m.pubkey || m.id || ""))).trim().toLowerCase();
+    if (!PUBKEY_RE.test(pk)) continue;
+    const prof = (typeof m === "object" && m) || (profiles && profiles[pk]) || null;
+    const names = [
+      prof && prof.displayName,
+      prof && prof.display_name,
+      prof && prof.name,
+      prof && prof.handle,
+      prof && prof.nip05,
+    ].map((v) => String(v || "").trim().toLowerCase()).filter(Boolean);
+    if (wanted && names.some((n) => n === wanted || n.startsWith(`${wanted}@`))) {
+      return pk;
+    }
+  }
+  return "";
+}
+
+export function extractOutboxEntryStatus(snapshot, eventId) {
+  if (!snapshot || !eventId) return null;
+  let entries = [];
+  if (Array.isArray(snapshot)) entries = snapshot;
+  else if (Array.isArray(snapshot.entries)) entries = snapshot.entries;
+  else if (Array.isArray(snapshot.items)) entries = snapshot.items;
+  else if (snapshot.byId && snapshot.byId[eventId]) entries = [snapshot.byId[eventId]];
+  else if (typeof snapshot === "object") entries = Object.values(snapshot).filter((v) => v && typeof v === "object");
+
+  const entry = entries.find((e) => e && (e.id === eventId || e.eventId === eventId || (e.event && e.event.id === eventId)));
+  if (!entry) return null;
+  const rawStatus = String(entry.status || entry.state || entry.delivery || "").trim().toLowerCase();
+  const reason = String(entry.error || entry.reason || entry.refusalReason || "").trim();
+  if (entry.refused === true || rawStatus === "refused" || rawStatus === "failed" || rawStatus === "rejected" || rawStatus === "error") {
+    return { status: "failed", reason: reason || rawStatus || "refused" };
+  }
+  if (rawStatus === "accepted" || rawStatus === "seen" || rawStatus === "ok" || rawStatus === "delivered") {
+    return { status: "accepted", reason: "" };
+  }
+  return { status: "pending", reason: "" };
+}
+
+export function watchOutboxDelivery(relay, eventId, onStatus) {
+  if (!relay || !eventId) return () => {};
+  let off = null;
+  let done = false;
+  const stop = () => {
+    done = true;
+    if (typeof off === "function") {
+      try { off(); } catch { /* ignore */ }
+    }
+  };
+  try {
+    const snap = typeof relay.snapshot === "function" ? relay.snapshot() : null;
+    const outbox = snap && snap.session && snap.session.outbox;
+    if (!outbox) return stop;
+    const inspect = () => {
+      if (done) return;
+      const osnap = typeof outbox.snapshot === "function" ? outbox.snapshot() : null;
+      const res = extractOutboxEntryStatus(osnap, eventId);
+      if (!res || res.status === "pending") return;
+      stop();
+      onStatus(res.status, res.reason);
+    };
+    if (typeof outbox.subscribe === "function") {
+      off = outbox.subscribe(inspect);
+    }
+    inspect();
+  } catch {
+    return stop;
+  }
+  return stop;
+}
+
+export function validateAttachmentFile(file) {
+  if (!file) return { ok: false, reason: "No file selected." };
+  const size = Number(file.size || 0);
+  if (size <= 0 || size > MAX_ATTACHMENT_BYTES) {
+    return { ok: false, reason: "File must be between 1 byte and 25 MB." };
+  }
+  const type = String(file.type || "").split(";")[0].trim().toLowerCase();
+  const name = String(file.name || "").trim().toLowerCase();
+  const dot = name.lastIndexOf(".");
+  const ext = dot >= 0 ? name.slice(dot) : "";
+  if (type === "image/svg+xml" || ext === ".svg") {
+    return { ok: false, reason: "SVG files are not allowed." };
+  }
+  const typeOk = type === "application/pdf" || type.startsWith("image/") || type.startsWith("video/");
+  const extOk = ALLOWED_ATTACHMENT_EXTS.has(ext);
+  if (!(typeOk || (!type && extOk) || (type === "application/octet-stream" && extOk))) {
+    return { ok: false, reason: "Only images, video, and PDF files are allowed." };
+  }
+  return { ok: true, reason: "" };
+}
+
+export function buildThreadTags(channelId, ticketId, agentPubkey, rootEventId = "", replyToEventId = "", attachmentUrl = "") {
+  const tags = [["h", channelId], ["t", ticketId]];
+  if (agentPubkey && PUBKEY_RE.test(agentPubkey)) tags.push(["p", agentPubkey]);
+  if (rootEventId) {
+    tags.push(["e", rootEventId, "", "root"]);
+    if (replyToEventId && replyToEventId !== rootEventId) {
+      tags.push(["e", replyToEventId, "", "reply"]);
+    }
+  }
+  if (attachmentUrl) {
+    tags.push(["r", attachmentUrl]);
+  }
+  return tags;
+}
+
+export function extractTicketThreadEvents(events, ticketId, knownRootId = "") {
+  const list = (Array.isArray(events) ? events : [])
+    .filter((e) => e && e.kind === 9 && typeof e.content === "string" && e.content.trim());
+  const byId = new Map();
+  for (const e of list) {
+    if (e.id) byId.set(e.id, e);
+  }
+  const sorted = Array.from(byId.values()).sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+
+  let rootId = String(knownRootId || "").trim();
+  if (!rootId) {
+    const firstTagged = sorted.find((e) =>
+      (e.tags || []).some((tg) => tg[0] === "t" && String(tg[1] || "").toUpperCase() === String(ticketId || "").toUpperCase())
+    );
+    if (firstTagged) {
+      const eRoot = (firstTagged.tags || []).find((tg) => tg[0] === "e" && tg[3] === "root")
+        || (firstTagged.tags || []).find((tg) => tg[0] === "e");
+      rootId = (eRoot && eRoot[1]) ? String(eRoot[1]) : String(firstTagged.id || "");
+    }
+  }
+
+  const threadIds = new Set(rootId ? [rootId] : []);
+  const matched = [];
+  for (const e of sorted) {
+    const tags = e.tags || [];
+    const hasT = tags.some((tg) => tg[0] === "t" && String(tg[1] || "").toUpperCase() === String(ticketId || "").toUpperCase());
+    const refsThread = tags.some((tg) => tg[0] === "e" && threadIds.has(tg[1]));
+    if ((rootId && e.id === rootId) || refsThread || (!rootId && hasT) || (hasT && !tags.some((tg) => tg[0] === "e"))) {
+      matched.push(e);
+      if (e.id) threadIds.add(e.id);
+    }
+  }
+  return { rootId, events: matched };
+}
+
+function loadThreadRoots() {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(THREAD_ROOTS_KEY) || "{}");
+    return (raw && typeof raw === "object") ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveThreadRoot(ticketId, rootId) {
+  if (!ticketId || !rootId) return;
+  try {
+    const cur = loadThreadRoots();
+    if (cur[ticketId] === rootId) return;
+    cur[ticketId] = rootId;
+    window.localStorage.setItem(THREAD_ROOTS_KEY, JSON.stringify(cur));
+  } catch { /* ignore */ }
+}
+
+export function upsertWorkingMessage(list, ticketId, assistant, text) {
+  const cleaned = (Array.isArray(list) ? list : []).filter((m) => !m || !m.working);
+  return [...cleaned, { working: true, ticketId, assistant, text }];
+}
+
+export function clearWorkingMessage(list) {
+  return (Array.isArray(list) ? list : []).filter((m) => !m || !m.working);
 }
 
 function createAuthApi(host, relay) {
@@ -383,41 +652,103 @@ function createAuthApi(host, relay) {
   }
 
   function resolveChannelId(rawInput) {
-    const clean = String(rawInput || "").trim().replace(/^#/, "");
-    if (/^[0-9a-f-]{32,40}$/i.test(clean)) return clean;
-    try {
-      const snap = relay && relay.snapshot && relay.snapshot();
-      const s = snap && snap.session;
-      const chList = (s && s.channels && typeof s.channels.snapshot === "function" && s.channels.snapshot()) || [];
-      const arr = Array.isArray(chList) ? chList : Object.values(chList || {});
-      const wanted = clean.toLowerCase() || "qa-review";
-      const hit = arr.find((c) => c && String(c.name || "").toLowerCase() === wanted)
-        || arr.find((c) => c && String(c.name || "").toLowerCase().includes("qa"));
-      if (hit && hit.id) return String(hit.id);
-    } catch { /* ignore */ }
-    return clean;
+    return resolveChannelIdFromRelay(relay, rawInput);
   }
 
-  function sendBuzzChat(channelId, text, ticketId, agentPubkey) {
+  function resolveAgentPubkey(channelId, assistantName, configuredPubkey) {
+    return resolveAgentPubkeyFromRelay(relay, channelId, assistantName, configuredPubkey);
+  }
+
+  function sendBuzzChat(channelId, text, ticketId, agentPubkey, opts = {}) {
     try {
-      const resolvedCh = resolveChannelId(channelId);
-      if (!relay || !resolvedCh || !text.trim()) return { ok: false };
+      if (!relay || typeof relay.snapshot !== "function") return { ok: false, errorCode: "relay_not_ready" };
       const snap = relay.snapshot();
-      if (!snap || snap.status !== "ready" || !snap.session || !snap.session.outbox) return { ok: false };
+      if (!snap || snap.status !== "ready" || !snap.session || !snap.session.outbox) {
+        return { ok: false, errorCode: "relay_not_ready" };
+      }
+      const resolvedCh = resolveChannelId(channelId);
+      if (!resolvedCh) return { ok: false, errorCode: "no_channel" };
+      if (!text.trim()) return { ok: false, errorCode: "empty_text" };
       const outbox = snap.session.outbox;
-      if (typeof outbox.supports !== "function" || !outbox.supports(9)) return { ok: false };
+      if (typeof outbox.supports !== "function" || !outbox.supports(9)) {
+        return { ok: false, errorCode: "relay_not_ready" };
+      }
       const createdAt = Math.floor(Date.now() / 1000);
-      const tags = [["h", resolvedCh], ["t", ticketId]];
-      if (agentPubkey && /^[0-9a-f]{64}$/.test(agentPubkey)) tags.push(["p", agentPubkey]);
+      const tags = buildThreadTags(
+        resolvedCh,
+        ticketId,
+        agentPubkey,
+        opts.rootEventId || "",
+        opts.replyToEventId || "",
+        opts.attachmentUrl || "",
+      );
       const id = outbox.send({ kind: 9, content: text.trim(), tags });
-      return { ok: true, id, channelId: resolvedCh, createdAt };
-    } catch {
-      return { ok: false };
+      if (!id) return { ok: false, errorCode: "send_failed" };
+      return { ok: true, id, channelId: resolvedCh, createdAt, rootEventId: opts.rootEventId || id };
+    } catch (e) {
+      return { ok: false, errorCode: "send_failed", reason: String(e && e.message ? e.message : e) };
     }
   }
 
+  function observeTicketThread(channelId, ticketId, knownRootId, onUpdate) {
+    if (!relay || !channelId || !ticketId) return () => {};
+    let view = null;
+    let off = null;
+    let poll = null;
+    const stop = () => {
+      if (poll) clearInterval(poll);
+      if (off) off();
+      if (view && typeof view.dispose === "function") { try { view.dispose(); } catch { /* ignore */ } }
+    };
+    try {
+      const snap = relay.snapshot();
+      const s = snap && snap.session;
+      if (!s || typeof s.observe !== "function") return stop;
+      if (s.channels && typeof s.channels.ensure === "function") s.channels.ensure(channelId);
+      view = s.observe([{ kinds: [9], "#h": [channelId], limit: 100 }]);
+      const sync = () => {
+        const rawEvents = (view.snapshot() && view.snapshot().events) || [];
+        const { rootId, events } = extractTicketThreadEvents(rawEvents, ticketId, knownRootId);
+        if (rootId) saveThreadRoot(ticketId, rootId);
+        onUpdate({ rootId, events });
+      };
+      off = view.subscribe(sync);
+      poll = setInterval(() => { try { view.refresh && view.refresh(); } catch { /* ignore */ } sync(); }, 4000);
+      sync();
+    } catch {
+      return stop;
+    }
+    return stop;
+  }
+
+  async function uploadClientFile(slug, file) {
+    const check = validateAttachmentFile(file);
+    if (!check.ok) throw new Error(check.reason);
+    const { baseUrl, portalToken } = loadSettings();
+    const { token } = await ensureToken(baseUrl, portalToken);
+    const headers = {
+      "content-type": file.type || "application/octet-stream",
+      "x-filename": file.name || "attachment",
+    };
+    if (token) headers["x-portal-token"] = token;
+    const resp = await fetch(`${baseUrl}/v1/portal/${encodeURIComponent(slug)}/upload`, {
+      method: "POST",
+      headers,
+      body: file,
+    });
+    if (!resp.ok) {
+      let detail = `Upload failed (${resp.status})`;
+      try { const j = await resp.json(); if (j && j.detail) detail = String(j.detail); } catch { /* ignore */ }
+      throw new Error(detail);
+    }
+    return resp.json();
+  }
+
   function watchBuzzReply(sent, ticketId, agentPubkey, onReply) {
-    if (!relay || !sent || !sent.ok || !agentPubkey || !/^[0-9a-f]{64}$/.test(agentPubkey)) return () => {};
+    if (!relay || !sent || !sent.ok || !agentPubkey || !PUBKEY_RE.test(agentPubkey)) {
+      onReply(null, "not_connected");
+      return () => {};
+    }
     let view = null;
     let off = null;
     let poll = null;
@@ -433,7 +764,7 @@ function createAuthApi(host, relay) {
     try {
       const snap = relay.snapshot();
       const s = snap && snap.session;
-      if (!s || typeof s.observe !== "function") return stop;
+      if (!s || typeof s.observe !== "function") { onReply(null, "not_connected"); return stop; }
       if (s.channels && typeof s.channels.ensure === "function") s.channels.ensure(sent.channelId);
       const since = sent.createdAt - 120;
       view = s.observe([{ kinds: [9], "#h": [sent.channelId], authors: [agentPubkey], since, limit: 30 }]);
@@ -446,19 +777,40 @@ function createAuthApi(host, relay) {
           .sort((a, b) => a.created_at - b.created_at)[0];
         if (hit) {
           stop();
-          onReply(hit.content);
+          onReply(hit.content, "replied");
         }
       };
       off = view.subscribe(check);
       poll = setInterval(() => { try { view.refresh && view.refresh(); } catch { /* ignore */ } check(); }, 3000);
-      timer = setTimeout(() => { stop(); onReply(null); }, 45000);
+      timer = setTimeout(() => { stop(); onReply(null, "timeout"); }, 45000);
     } catch {
+      onReply(null, "not_connected");
       return stop;
     }
     return stop;
   }
 
-  return { call, sendBuzzChat, watchBuzzReply };
+  async function resolveInitialSlug() {
+    const { baseUrl, portalToken, clientSlug } = loadSettings();
+    if (clientSlug) return clientSlug;
+    const { meta } = await ensureToken(baseUrl, portalToken);
+    if (meta && Array.isArray(meta.clients) && meta.clients.length && meta.clients[0].slug) {
+      return String(meta.clients[0].slug);
+    }
+    return "";
+  }
+
+  return {
+    call,
+    resolveInitialSlug,
+    resolveChannelId,
+    resolveAgentPubkey,
+    sendBuzzChat,
+    observeTicketThread,
+    uploadClientFile,
+    watchBuzzReply,
+    watchOutbox: (eventId, onStatus) => watchOutboxDelivery(relay, eventId, onStatus),
+  };
 }
 
 export const inject = ["react", "pages", "settingsCards", "navigation", "host", "relay"];
@@ -554,15 +906,50 @@ export function apply(ctx) {
     const [langOverride, setLangOverride] = React.useState("");
     const [chatOpen, setChatOpen] = React.useState(false);
     const [chatDraft, setChatDraft] = React.useState("");
-    const [threads, setThreads] = React.useState({});
+    const [chatFileErr, setChatFileErr] = React.useState("");
+    const [chatUploading, setChatUploading] = React.useState(false);
+    const [threads, setThreads] = React.useState({}); // transient UI status (working/error/note)
+    const [relayThreads, setRelayThreads] = React.useState({}); // { [ticketId]: { rootId, events } }
+    const [latestVersion, setLatestVersion] = React.useState({ state: "loading", version: "", error: "" });
     const [lightbox, setLightbox] = React.useState(null); // { kind: 'video'|'shots', videoUrl, shots, idx, title }
+
+    React.useEffect(() => {
+      let alive = true;
+      (async () => {
+        try {
+          const r = await fetch(LATEST_MANIFEST_URL, { cache: "no-store" });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const data = await r.json();
+          const v = String((data && data.version) || "").trim();
+          if (alive) setLatestVersion(v ? { state: "ok", version: v, error: "" } : { state: "error", version: "", error: "mirror manifest missing version" });
+        } catch (e) {
+          if (alive) setLatestVersion({ state: "error", version: "", error: String(e && e.message ? e.message : e) });
+        }
+      })();
+      return () => { alive = false; };
+    }, []);
     const searchRef = React.useRef(null);
+    const fileInputRef = React.useRef(null);
+    const activeWatchersRef = React.useRef({});
+
+    React.useEffect(() => () => {
+      for (const stopFn of Object.values(activeWatchersRef.current || {})) {
+        try { stopFn(); } catch { /* ignore */ }
+      }
+    }, []);
 
     const refresh = React.useCallback(async (slugOverride) => {
-      const targetSlug = slugOverride || activeSlug || loadSettings().clientSlug;
       setLoading(true);
       setErr("");
       try {
+        let targetSlug = slugOverride || activeSlug || loadSettings().clientSlug;
+        if (!targetSlug) {
+          targetSlug = await api.resolveInitialSlug();
+          if (targetSlug) setActiveSlug(targetSlug);
+        }
+        if (!targetSlug) {
+          throw new Error("Sign in with a registered Buzz identity or set your client slug in Settings → Delivery Hub.");
+        }
         const { data, meta } = await api.call(`/v1/portal/${encodeURIComponent(targetSlug)}/board`);
         setBoard(data);
         if (meta && Array.isArray(meta.clients) && meta.clients.length) {
@@ -576,6 +963,17 @@ export function apply(ctx) {
     }, [activeSlug]);
 
     React.useEffect(() => { refresh(activeSlug); }, [activeSlug, refresh]);
+
+    React.useEffect(() => {
+      if (!selected || !selected.item || !selected.item.linear_id) return () => {};
+      const ticketId = selected.item.linear_id;
+      const chId = api.resolveChannelId(loadSettings().channelId);
+      if (!chId) return () => {};
+      const knownRoot = loadThreadRoots()[ticketId] || "";
+      return api.observeTicketThread(chId, ticketId, knownRoot, (state) => {
+        setRelayThreads((prev) => ({ ...prev, [ticketId]: state }));
+      });
+    }, [selected]);
 
     React.useEffect(() => {
       const onKey = (e) => {
@@ -654,22 +1052,124 @@ export function apply(ctx) {
       setThreads((prev) => ({ ...prev, [ticketId]: [...(prev[ticketId] || []), msg] }));
     }
 
-    function sendLiveMention(item, text, isSummarize) {
+    function setWorking(ticketId, label) {
+      setThreads((prev) => ({
+        ...prev,
+        [ticketId]: upsertWorkingMessage(prev[ticketId], ticketId, assistant, label),
+      }));
+    }
+
+    function finishWorking(ticketId, nextMsg) {
+      setThreads((prev) => {
+        const base = clearWorkingMessage(prev[ticketId]);
+        return { ...prev, [ticketId]: nextMsg ? [...base, nextMsg] : base };
+      });
+    }
+
+    function openThreadInBuzz(ticketId) {
+      const chId = api.resolveChannelId(settings.channelId);
+      const rt = relayThreads[ticketId] || {};
+      const rootId = rt.rootId || loadThreadRoots()[ticketId] || "";
+      if (ctx.navigation && typeof ctx.navigation.open === "function" && chId) {
+        ctx.navigation.open({
+          version: 1,
+          kind: "channel",
+          channelId: chId,
+          ...(rootId ? { threadId: rootId, eventId: rootId } : {}),
+        }).catch(() => {});
+      }
+    }
+
+    async function handleChatFileUpload(item, file) {
+      setChatFileErr("");
+      const check = validateAttachmentFile(file);
+      if (!check.ok) {
+        setChatFileErr(check.reason);
+        return;
+      }
+      setChatUploading(true);
+      try {
+        const up = await api.uploadClientFile(slug, file);
+        const url = up && up.url ? String(up.url) : "";
+        if (!url) throw new Error("Upload succeeded without URL.");
+        const caption = chatDraft.trim();
+        const msgText = caption ? `${caption}\n${url}` : `${file.name}: ${url}`;
+        const ok = sendLiveMention(item, msgText, false, { attachmentUrl: url });
+        if (ok) {
+          setChatDraft("");
+          setChatOpen(false);
+        }
+      } catch (e) {
+        setChatFileErr(String(e && e.message ? e.message : e));
+      } finally {
+        setChatUploading(false);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+      }
+    }
+
+    function sendLiveMention(item, text, isSummarize, opts = {}) {
+      const retryReq = () => sendLiveMention(item, text, isSummarize, opts);
+      if (activeWatchersRef.current[item.linear_id]) {
+        try { activeWatchersRef.current[item.linear_id](); } catch { /* ignore */ }
+        delete activeWatchersRef.current[item.linear_id];
+      }
       const langName = isGerman ? "German (with a brief English translation)" : "English";
       const prompt = isSummarize
         ? `@${assistant} summarize ${item.linear_id} (${item.title}). Please answer in ${langName}.`
         : `@${assistant} ${text} (${item.linear_id}). Please answer in ${langName}.`;
-      const effectiveAgentPk = settings.agentPubkey || KNOWN_AGENT_PUBKEYS[slug] || "";
-      appendThread(item.linear_id, { me: true, text: isSummarize ? t.summarize : text });
-      const sent = api.sendBuzzChat(settings.channelId || "qa-review", prompt, item.linear_id, effectiveAgentPk);
-      if (!sent.ok) {
-        appendThread(item.linear_id, { note: true, text: t.notConnectedChat(assistant) });
-        return;
+      const resolvedCh = api.resolveChannelId(settings.channelId);
+      const effectiveAgentPk = api.resolveAgentPubkey(resolvedCh, assistant, settings.agentPubkey);
+      if (!resolvedCh) {
+        finishWorking(item.linear_id, { error: true, text: t.noChannelResolved, retry: retryReq });
+        return false;
       }
-      appendThread(item.linear_id, { note: true, text: t.alsoPosted(assistant) });
-      api.watchBuzzReply(sent, item.linear_id, effectiveAgentPk, (replyText) => {
-        if (replyText) appendThread(item.linear_id, { me: false, text: replyText });
+      const rt = relayThreads[item.linear_id] || {};
+      const rootEventId = rt.rootId || loadThreadRoots()[item.linear_id] || "";
+      const lastEv = Array.isArray(rt.events) && rt.events.length ? rt.events[rt.events.length - 1] : null;
+      const sent = api.sendBuzzChat(resolvedCh, prompt, item.linear_id, effectiveAgentPk, {
+        rootEventId,
+        replyToEventId: lastEv ? lastEv.id : "",
+        attachmentUrl: opts.attachmentUrl || "",
       });
+      if (!sent.ok) {
+        const errMsg = sent.errorCode === "no_channel"
+          ? t.noChannelResolved
+          : (sent.errorCode === "relay_not_ready" ? t.notConnectedChat(assistant) : t.sendFailed(assistant, sent.reason));
+        finishWorking(item.linear_id, { error: true, text: errMsg, retry: retryReq });
+        return false;
+      }
+      if (sent.rootEventId) saveThreadRoot(item.linear_id, sent.rootEventId);
+      setWorking(item.linear_id, t.working(assistant, item.linear_id));
+      let stopOutbox = () => {};
+      let stopReply = () => {};
+      const cleanup = () => {
+        try { stopOutbox(); } catch { /* ignore */ }
+        try { stopReply(); } catch { /* ignore */ }
+        delete activeWatchersRef.current[item.linear_id];
+      };
+      activeWatchersRef.current[item.linear_id] = cleanup;
+
+      stopOutbox = api.watchOutbox(sent.id, (status, reason) => {
+        if (status === "accepted") {
+          appendThread(item.linear_id, { note: true, text: t.alsoPosted(assistant) });
+        } else if (status === "failed") {
+          cleanup();
+          if (!isSummarize && text) setChatDraft(text);
+          finishWorking(item.linear_id, { error: true, text: t.sendFailed(assistant, reason), retry: retryReq });
+        }
+      });
+
+      stopReply = api.watchBuzzReply(sent, item.linear_id, effectiveAgentPk, (replyText, reason) => {
+        cleanup();
+        if (replyText) {
+          finishWorking(item.linear_id, null);
+        } else if (reason === "not_connected") {
+          finishWorking(item.linear_id, { error: true, text: effectiveAgentPk ? t.notConnectedChat(assistant) : t.noAssistantResolved(assistant), retry: retryReq });
+        } else {
+          finishWorking(item.linear_id, { error: true, text: t.noReply(assistant), retry: retryReq });
+        }
+      });
+      return true;
     }
 
     async function doAnswer(item, confirm) {
@@ -840,42 +1340,107 @@ export function apply(ctx) {
             ) : null,
 
             // 3. Live Buzz Chat with @Zeus / @Chanel / @Sol (on EVERY ticket!)
-            h("div", { className: "krh-sec", style: { borderTop: "1px solid rgba(148,163,184,0.22)", paddingTop: "12px" } },
-              h("div", { className: "krh-sec-h" }, h("span", null, t.askSec(assistant))),
-              h("div", { className: "krh-actions" },
-                h("button", { className: "krh-btn sm", onClick: () => sendLiveMention(it, "", true) }, t.summarize),
-                h("button", { className: "krh-btn sm", onClick: () => setChatOpen(!chatOpen) }, t.followUp),
-              ),
-              h("div", { style: { fontSize: "11.5px", opacity: 0.65 } }, t.chatHint(assistant)),
-              chatOpen ? h("div", { className: "krh-sec" },
-                h("textarea", {
-                  className: "krh-input", rows: 2, value: chatDraft,
-                  placeholder: `${it.linear_id}: …`,
-                  onChange: (e) => setChatDraft(e.target.value),
-                }),
-                h("div", { className: "krh-actions" },
-                  h("button", {
-                    className: "krh-btn solid sm",
-                    onClick: () => { if (!chatDraft.trim()) return; sendLiveMention(it, chatDraft.trim(), false); setChatDraft(""); setChatOpen(false); },
-                  }, t.sendTo(assistant)),
-                  h("button", { className: "krh-btn sm", onClick: () => setChatOpen(false) }, t.cancel),
+            (() => {
+              const chId = api.resolveChannelId(settings.channelId);
+              const agentPk = api.resolveAgentPubkey(chId, assistant, settings.agentPubkey);
+              const rt = relayThreads[it.linear_id] || { rootId: "", events: [] };
+              const liveMsgs = (rt.events || []).map((ev) => ({
+                id: ev.id,
+                me: !agentPk || String(ev.pubkey || "").toLowerCase() !== agentPk.toLowerCase(),
+                text: ev.content,
+              }));
+              const combinedMsgs = [...liveMsgs, ...threadMsgs];
+              return h("div", { className: "krh-sec", style: { borderTop: "1px solid rgba(148,163,184,0.22)", paddingTop: "12px" } },
+                h("div", { className: "krh-sec-h" },
+                  h("span", null, t.askSec(assistant)),
+                  chId ? h("button", { className: "krh-btn sm", onClick: () => openThreadInBuzz(it.linear_id) }, t.continueInChannel) : null,
                 ),
-              ) : null,
-              threadMsgs.length ? h("div", { className: "krh-thread" },
-                ...threadMsgs.map((m, idx) => m.note
-                  ? h("div", { key: idx, style: { fontSize: "11.5px", opacity: 0.65 } }, m.text)
-                  : h("div", { key: idx, className: `krh-msg ${m.me ? "me" : ""}` },
+                h("div", { className: "krh-actions" },
+                  h("button", { className: "krh-btn sm", onClick: () => sendLiveMention(it, "", true) }, t.summarize),
+                  h("button", { className: "krh-btn sm", onClick: () => setChatOpen(!chatOpen) }, t.followUp),
+                ),
+                h("div", { style: { fontSize: "11.5px", opacity: 0.65 } }, t.chatHint(assistant)),
+                chatOpen ? h("div", { className: "krh-sec" },
+                  h("textarea", {
+                    className: "krh-input", rows: 2, value: chatDraft,
+                    placeholder: `${it.linear_id}: …`,
+                    onChange: (e) => setChatDraft(e.target.value),
+                  }),
+                  chatFileErr ? h("div", { className: "krh-err-row" }, h("span", null, chatFileErr)) : null,
+                  h("input", {
+                    ref: fileInputRef,
+                    type: "file",
+                    accept: "image/*,video/*,application/pdf",
+                    style: { display: "none" },
+                    onChange: (e) => { const f = e.target.files && e.target.files[0]; if (f) handleChatFileUpload(it, f); },
+                  }),
+                  h("div", { className: "krh-actions" },
+                    h("button", {
+                      className: "krh-btn solid sm",
+                      disabled: chatUploading,
+                      onClick: () => {
+                        if (!chatDraft.trim()) return;
+                        const ok = sendLiveMention(it, chatDraft.trim(), false);
+                        if (ok) { setChatDraft(""); setChatOpen(false); }
+                      },
+                    }, t.sendTo(assistant)),
+                    h("button", {
+                      className: "krh-btn sm",
+                      disabled: chatUploading,
+                      onClick: () => fileInputRef.current && fileInputRef.current.click(),
+                    }, chatUploading ? t.loading : t.attachFile),
+                    h("button", { className: "krh-btn sm", onClick: () => { setChatOpen(false); setChatFileErr(""); } }, t.cancel),
+                  ),
+                ) : null,
+                combinedMsgs.length ? h("div", { className: "krh-thread" },
+                  ...combinedMsgs.map((m, idx) => {
+                    if (m.working) {
+                      const avatar = ASSISTANT_AVATARS[String(m.assistant || assistant).toLowerCase()] || "🤖";
+                      return h("div", { key: `w-${idx}`, className: "krh-working" },
+                        h("span", { className: "krh-working-avatar", "aria-hidden": "true" }, avatar),
+                        h("span", null, m.text),
+                        h("span", { className: "krh-working-dots", "aria-hidden": "true" },
+                          h("span", { className: "krh-working-dot" }),
+                          h("span", { className: "krh-working-dot" }),
+                          h("span", { className: "krh-working-dot" }),
+                        ),
+                      );
+                    }
+                    if (m.error) {
+                      return h("div", { key: `e-${idx}`, className: "krh-err-row" },
+                        h("span", null, m.text),
+                        m.retry ? h("button", { className: "krh-btn sm", onClick: m.retry }, t.retry) : null,
+                      );
+                    }
+                    if (m.note) {
+                      return h("div", { key: `n-${idx}`, style: { fontSize: "11.5px", opacity: 0.65 } }, m.text);
+                    }
+                    return h("div", { key: m.id || idx, className: `krh-msg ${m.me ? "me" : ""}` },
                       h("div", { className: "krh-msg-who" }, m.me ? t.you : assistant),
                       m.text,
-                    )),
-              ) : null,
-            ),
+                    );
+                  }),
+                ) : null,
+              );
+            })(),
           ),
         ),
       );
     }
 
     const langBadgeText = effectiveMode === "de_en" ? "DE + EN" : (effectiveMode === "de" ? "DE" : "EN");
+    const healthChannelId = api.resolveChannelId(settings.channelId);
+    const healthAgentPk = api.resolveAgentPubkey(healthChannelId, assistant, settings.agentPubkey);
+    const versionOk = latestVersion.state === "ok" && latestVersion.version === PLUGIN_VERSION;
+    const versionTip = latestVersion.state === "ok"
+      ? (versionOk ? `Plugin v${PLUGIN_VERSION} (up to date)` : `Update available: installed v${PLUGIN_VERSION}, latest v${latestVersion.version}`)
+      : (latestVersion.state === "loading" ? `Checking plugin v${PLUGIN_VERSION}…` : `Plugin v${PLUGIN_VERSION} (could not check latest: ${latestVersion.error})`);
+    const healthChecks = [
+      { ok: versionOk, label: "v", tip: versionTip },
+      { ok: Boolean(healthChannelId), label: "ch", tip: healthChannelId ? `Channel resolved (${healthChannelId.slice(0, 8)}…)` : t.noChannelResolved },
+      { ok: Boolean(healthAgentPk), label: "ai", tip: healthAgentPk ? `Assistant @${assistant} reachable` : t.noAssistantResolved(assistant) },
+      { ok: Boolean(board) && !err, label: "cp", tip: (board && !err) ? "Control plane reachable" : (err || "Control plane unreachable") },
+    ];
 
     return h("section", { className: "krh-wrap" },
       h("header", { className: "krh-head" },
@@ -887,6 +1452,9 @@ export function apply(ctx) {
             onChange: (e) => setActiveSlug(e.target.value),
           }, ...allowedClients.map((c) => h("option", { key: c.slug, value: c.slug }, c.display_name))) : null,
           h("span", { className: "krh-pill" }, `${t.assistant}: ${assistant}`),
+          h("span", { className: "krh-health", title: healthChecks.map((c) => c.tip).join(" · ") },
+            ...healthChecks.map((c) => h("span", { key: c.label, className: `krh-dot ${c.ok ? "ok" : "bad"}`, title: c.tip })),
+          ),
           h("button", {
             className: `krh-pill ${serverLocale === "de_en" ? "click" : ""}`,
             onClick: cycleLang,
@@ -905,7 +1473,10 @@ export function apply(ctx) {
           h("button", { className: "krh-btn sm", onClick: openSettings }, t.settings),
         ),
       ),
-      err ? h("div", { className: "krh-box" }, err) : null,
+      err ? h("div", { className: "krh-err-row" },
+        h("span", null, err),
+        h("button", { className: "krh-btn sm", onClick: () => refresh(slug) }, t.retry),
+      ) : null,
       h("div", { className: "krh-board" },
         h("div", { className: "krh-col" },
           h("div", { className: "krh-col-h" }, h("span", null, t.colNeeds), h("span", null, String(cols.needs_you.length))),
@@ -1029,7 +1600,7 @@ export function apply(ctx) {
           className: "krh-btn solid sm",
           onClick: () => {
             saveSettings({
-              clientSlug: clientSlug.trim() || "leadtunnel",
+              clientSlug: clientSlug.trim(),
               portalToken: portalToken.trim(),
               channelId: channelId.trim(),
               agentPubkey: agentPubkey.trim().toLowerCase(),
