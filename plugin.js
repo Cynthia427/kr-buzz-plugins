@@ -147,6 +147,7 @@ const I18N = {
     working: (a, id) => `${a} liest ${id}…`,
     continueInChannel: "Im Channel fortsetzen ↗",
     attachFile: "📎 Datei anhängen",
+    unknownClientErr: "Unbekannter Kunde – bitte Client-Slug prüfen (z. B. autopilot)",
     retry: "Erneut versuchen",
     you: "Du",
   },
@@ -202,6 +203,7 @@ const I18N = {
     working: (a, id) => `${a} is reading ${id}…`,
     continueInChannel: "Continue in channel ↗",
     attachFile: "📎 Attach file",
+    unknownClientErr: "Unknown client - check the client slug (e.g. autopilot)",
     retry: "Retry",
     you: "You",
   },
@@ -227,7 +229,7 @@ function loadSettings() {
     const raw = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || window.localStorage.getItem("kr.hyperion.delivery.settings.v1") || "null");
     if (raw && typeof raw === "object") {
       return {
-        clientSlug: String(raw.clientSlug || fallbackSlug).trim() || fallbackSlug,
+        clientSlug: normalizeClientSlug(raw.clientSlug || fallbackSlug) || fallbackSlug,
         baseUrl: String(raw.baseUrl || DEFAULT_BASE_URL).trim().replace(/\/+$/, "") || DEFAULT_BASE_URL,
         portalToken: String(raw.portalToken || "").trim(),
         channelId: String(raw.channelId || "").trim(),
@@ -240,9 +242,24 @@ function loadSettings() {
   return { clientSlug: fallbackSlug, baseUrl: DEFAULT_BASE_URL, portalToken: "", channelId: "", agentPubkey: "" };
 }
 
+export function normalizeClientSlug(raw) {
+  return String(raw || "").trim().toLowerCase();
+}
+
+export function formatPortalError(err, isGerman) {
+  const msg = String(err && err.message ? err.message : err || "");
+  if (/unknown client/i.test(msg)) {
+    return isGerman ? I18N.de.unknownClientErr : I18N.en.unknownClientErr;
+  }
+  return msg;
+}
+
 function saveSettings(next) {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    const normalized = next && typeof next === "object"
+      ? { ...next, clientSlug: normalizeClientSlug(next.clientSlug) }
+      : next;
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
   } catch {
     // ignore
   }
@@ -956,7 +973,8 @@ export function apply(ctx) {
           setAllowedClients(meta.clients);
         }
       } catch (e) {
-        setErr(String(e && e.message ? e.message : e));
+        const isDe = (typeof navigator !== "undefined" && String(navigator.language || "").toLowerCase().startsWith("de"));
+        setErr(formatPortalError(e, isDe));
       } finally {
         setLoading(false);
       }
@@ -1600,7 +1618,7 @@ export function apply(ctx) {
           className: "krh-btn solid sm",
           onClick: () => {
             saveSettings({
-              clientSlug: clientSlug.trim(),
+              clientSlug: normalizeClientSlug(clientSlug),
               portalToken: portalToken.trim(),
               channelId: channelId.trim(),
               agentPubkey: agentPubkey.trim().toLowerCase(),
