@@ -4,7 +4,7 @@
 // Video + Screenshot Gallery, and interactive DE/EN UAT Checklists.
 
 const DEFAULT_BASE_URL = "https://hyperion-control-plane-cneo54h3jq-ew.a.run.app";
-const PLUGIN_VERSION = "2.2.0";
+const PLUGIN_VERSION = "2.3.0";
 const LATEST_MANIFEST_URL = "https://raw.githubusercontent.com/Cynthia427/kr-buzz-plugins/main/manifest.json";
 const STORAGE_KEY = "kr.hyperion.delivery.settings.v2";
 const THREAD_ROOTS_KEY = "kr.hyperion.delivery.roots.v1";
@@ -148,6 +148,12 @@ const I18N = {
     continueInChannel: "Im Channel fortsetzen ↗",
     attachFile: "📎 Datei anhängen",
     unknownClientErr: "Unbekannter Kunde – bitte Client-Slug prüfen (z. B. autopilot)",
+    addMedia: "📎 Bilder/Video hinzufügen",
+    dropMediaHint: "Bilder/Videos hierher ziehen, aus Zwischenablage einfügen (Strg/Cmd+V) oder Button klicken (PNG/JPG/WebP/GIF ≤ 10 MB, MP4/MOV/WebM ≤ 100 MB).",
+    mediaUploading: (pct) => `Wird hochgeladen… ${pct}%`,
+    mediaUploaded: "Hochgeladen",
+    clientAttachmentsHeader: "Kundenanhänge",
+    removeFile: "Entfernen",
     retry: "Erneut versuchen",
     you: "Du",
   },
@@ -204,10 +210,88 @@ const I18N = {
     continueInChannel: "Continue in channel ↗",
     attachFile: "📎 Attach file",
     unknownClientErr: "Unknown client - check the client slug (e.g. autopilot)",
+    addMedia: "📎 Add images/video",
+    dropMediaHint: "Drag & drop images/videos here, paste screenshots (Ctrl/Cmd+V), or click the button (PNG/JPG/WebP/GIF ≤ 10 MB, MP4/MOV/WebM ≤ 100 MB).",
+    mediaUploading: (pct) => `Uploading… ${pct}%`,
+    mediaUploaded: "Uploaded",
+    clientAttachmentsHeader: "Client attachments",
+    removeFile: "Remove",
     retry: "Retry",
     you: "You",
   },
 };
+
+export const UAT_ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+export const UAT_ALLOWED_VIDEO_TYPES = new Set(["video/mp4", "video/quicktime", "video/webm"]);
+const UAT_ALLOWED_EXT_TO_MIME = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  mp4: "video/mp4",
+  mov: "video/quicktime",
+  webm: "video/webm",
+};
+
+export function validateUatMediaFile(file, opts = {}) {
+  const isGerman = Boolean(opts.isGerman);
+  const maxImgMb = Number(opts.maxImageMb || 10);
+  const maxVidMb = Number(opts.maxVideoMb || 100);
+  if (!file) return { ok: false, kind: "", mime: "", error: isGerman ? "Keine Datei gewählt." : "No file selected." };
+  const name = String(file.name || "");
+  const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
+  const rawMime = String(file.type || "").split(";")[0].trim().toLowerCase();
+  if (rawMime === "image/svg+xml" || rawMime === "text/html" || ext === "svg" || ext === "html" || ext === "htm" || ext === "exe" || ext === "sh") {
+    return {
+      ok: false,
+      kind: "",
+      mime: rawMime,
+      error: isGerman
+        ? `Dateityp nicht erlaubt (${name || rawMime}). Nur PNG, JPG, WebP, GIF, MP4, MOV oder WebM.`
+        : `File type not allowed (${name || rawMime}). Allowed: PNG, JPG, WebP, GIF, MP4, MOV, or WebM.`,
+    };
+  }
+  const resolvedMime = (UAT_ALLOWED_IMAGE_TYPES.has(rawMime) || UAT_ALLOWED_VIDEO_TYPES.has(rawMime))
+    ? rawMime
+    : (UAT_ALLOWED_EXT_TO_MIME[ext] || "");
+  if (!resolvedMime) {
+    return {
+      ok: false,
+      kind: "",
+      mime: rawMime,
+      error: isGerman
+        ? `Dateityp nicht unterstützt (${name || rawMime || "unbekannt"}). Erlaubt: PNG, JPG, WebP, GIF, MP4, MOV, WebM.`
+        : `Unsupported file type (${name || rawMime || "unknown"}). Allowed: PNG, JPG, WebP, GIF, MP4, MOV, WebM.`,
+    };
+  }
+  const isVideo = UAT_ALLOWED_VIDEO_TYPES.has(resolvedMime);
+  const maxMb = isVideo ? maxVidMb : maxImgMb;
+  const maxBytes = maxMb * 1024 * 1024;
+  const size = Number(file.size || 0);
+  if (size <= 0) {
+    return { ok: false, kind: isVideo ? "video" : "image", mime: resolvedMime, error: isGerman ? "Datei ist leer." : "File is empty." };
+  }
+  if (size > maxBytes) {
+    return {
+      ok: false,
+      kind: isVideo ? "video" : "image",
+      mime: resolvedMime,
+      error: isGerman
+        ? `${name || "Datei"} ist zu groß (${(size / (1024 * 1024)).toFixed(1)} MB; Limit ${maxMb} MB).`
+        : `${name || "File"} is too large (${(size / (1024 * 1024)).toFixed(1)} MB; limit ${maxMb} MB).`,
+    };
+  }
+  return { ok: true, kind: isVideo ? "video" : "image", mime: resolvedMime, error: "" };
+}
+
+export function bytesToBase64(bytes) {
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (typeof Buffer !== "undefined") return Buffer.from(arr).toString("base64");
+  let bin = "";
+  for (let i = 0; i < arr.length; i += 1) bin += String.fromCharCode(arr[i]);
+  return btoa(bin);
+}
 
 const toHex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -918,6 +1002,9 @@ export function apply(ctx) {
     const [showKick, setShowKick] = React.useState(false);
     const [kickReason, setKickReason] = React.useState("");
     const [proofLink, setProofLink] = React.useState("");
+    const [uatFiles, setUatFiles] = React.useState([]); // { id, name, kind, size, previewUrl, progress, status, assetUrl, error }
+    const [uatDragging, setUatDragging] = React.useState(false);
+    const [uatUploadErr, setUatUploadErr] = React.useState("");
     const [answers, setAnswers] = React.useState({});
     const [restate, setRestate] = React.useState("");
     const [langOverride, setLangOverride] = React.useState("");
@@ -947,6 +1034,7 @@ export function apply(ctx) {
     }, []);
     const searchRef = React.useRef(null);
     const fileInputRef = React.useRef(null);
+    const uatFileInputRef = React.useRef(null);
     const activeWatchersRef = React.useRef({});
 
     React.useEffect(() => () => {
@@ -1041,6 +1129,9 @@ export function apply(ctx) {
       setShowKick(false);
       setKickReason("");
       setProofLink("");
+      setUatFiles([]);
+      setUatDragging(false);
+      setUatUploadErr("");
       setAnswers({});
       setRestate("");
       setChatOpen(false);
@@ -1059,6 +1150,9 @@ export function apply(ctx) {
       setShowKick(false);
       setKickReason("");
       setProofLink("");
+      setUatFiles([]);
+      setUatDragging(false);
+      setUatUploadErr("");
       setAnswers({});
       setRestate("");
       setChatOpen(false);
@@ -1212,11 +1306,129 @@ export function apply(ctx) {
       refresh(slug);
     }
 
+    async function putFileWithProgress(uploadUrl, uploadHeaders, file, onProgress) {
+      if (typeof XMLHttpRequest !== "undefined") {
+        return new Promise((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open("PUT", uploadUrl, true);
+          for (const [k, v] of Object.entries(uploadHeaders || {})) {
+            if (String(k).toLowerCase() !== "host" && String(k).toLowerCase() !== "content-length") {
+              xhr.setRequestHeader(k, String(v));
+            }
+          }
+          xhr.upload.onprogress = (ev) => {
+            if (ev.lengthComputable && ev.total > 0) {
+              onProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+            }
+          };
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+              onProgress(100);
+              resolve();
+            } else {
+              reject(new Error(`Storage PUT failed (${xhr.status})`));
+            }
+          };
+          xhr.onerror = () => reject(new Error("Storage PUT network error"));
+          xhr.send(file);
+        });
+      }
+      const r = await fetch(uploadUrl, { method: "PUT", headers: uploadHeaders || {}, body: file });
+      if (!r.ok) throw new Error(`Storage PUT failed (${r.status})`);
+      onProgress(100);
+    }
+
+    async function handleUatFilesSelected(item, fileList) {
+      const files = Array.from(fileList || []).filter(Boolean);
+      if (!files.length) return;
+      setUatUploadErr("");
+      for (const file of files) {
+        const check = validateUatMediaFile(file, { isGerman });
+        if (!check.ok) {
+          setUatUploadErr(check.error);
+          continue;
+        }
+        const entryId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const previewUrl = (check.kind === "image" && typeof URL !== "undefined" && URL.createObjectURL)
+          ? URL.createObjectURL(file)
+          : "";
+        setUatFiles((prev) => [...prev, {
+          id: entryId,
+          name: file.name || (check.kind === "video" ? "video.mp4" : "screenshot.png"),
+          kind: check.kind,
+          size: file.size || 0,
+          previewUrl,
+          progress: 5,
+          status: "uploading",
+          assetUrl: "",
+          error: "",
+        }]);
+        const patchEntry = (patch) => {
+          setUatFiles((prev) => prev.map((f) => (f.id === entryId ? { ...f, ...patch } : f)));
+        };
+        try {
+          const headBuf = await file.slice(0, 64).arrayBuffer();
+          const headerB64 = bytesToBase64(new Uint8Array(headBuf));
+          // Hash at most 4 MiB (first 2 MiB + last 2 MiB + size) so 100 MiB videos are never loaded into RAM.
+          const CHUNK = 2 * 1024 * 1024;
+          let digestInput;
+          if ((file.size || 0) <= CHUNK * 2) {
+            digestInput = new Uint8Array(await file.arrayBuffer());
+          } else {
+            const first = new Uint8Array(await file.slice(0, CHUNK).arrayBuffer());
+            const last = new Uint8Array(await file.slice(file.size - CHUNK, file.size).arrayBuffer());
+            const sizeBytes = new TextEncoder().encode(`:${file.size}`);
+            digestInput = new Uint8Array(first.length + last.length + sizeBytes.length);
+            digestInput.set(first, 0);
+            digestInput.set(last, first.length);
+            digestInput.set(sizeBytes, first.length + last.length);
+          }
+          const hashBuf = await crypto.subtle.digest("SHA-256", digestInput);
+          const clientDigest = toHex(new Uint8Array(hashBuf));
+
+          const { data: initData } = await api.call(
+            `/v1/portal/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(item.linear_id)}/upload-url`,
+            "POST",
+            {
+              filename: file.name || (check.kind === "video" ? "video.mp4" : "screenshot.png"),
+              content_type: check.mime,
+              size_bytes: file.size,
+              header_b64: headerB64,
+            },
+          );
+          await putFileWithProgress(initData.upload_url, initData.upload_headers, file, (pct) => patchEntry({ progress: pct }));
+          const { data: doneData } = await api.call(
+            `/v1/portal/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(item.linear_id)}/upload-complete`,
+            "POST",
+            {
+              asset_url: initData.asset_url,
+              content_type: initData.content_type || check.mime,
+              size_bytes: file.size,
+              client_digest: clientDigest,
+              filename: file.name || "",
+            },
+          );
+          patchEntry({ status: "done", progress: 100, assetUrl: doneData.asset_url || initData.asset_url });
+        } catch (e) {
+          const msg = String(e && e.message ? e.message : e);
+          patchEntry({ status: "error", error: msg });
+          setUatUploadErr(msg);
+        }
+      }
+      if (uatFileInputRef.current) uatFileInputRef.current.value = "";
+    }
+
+    function removeUatFile(entryId) {
+      setUatFiles((prev) => prev.filter((f) => f.id !== entryId));
+    }
+
     async function doUat(item, verdict, confirm) {
+      const uploadedUrls = uatFiles.filter((f) => f.status === "done" && f.assetUrl).map((f) => f.assetUrl);
+      const allProofUrls = [...uploadedUrls, ...(proofLink.trim() ? [proofLink.trim()] : [])];
       const { data } = await api.call(`/v1/portal/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(item.linear_id)}/uat`, "POST", {
         verdict,
         reason: kickReason.trim(),
-        proof_urls: proofLink.trim() ? [proofLink.trim()] : [],
+        proof_urls: allProofUrls,
         confirm,
       });
       if (verdict === "request_changes" && !confirm) { setRestate(data.confirmation_text || ""); return; }
@@ -1302,6 +1514,20 @@ export function apply(ctx) {
                   onClick: () => setActiveShot(idx),
                 })),
               ) : null,
+              (Array.isArray(it.client_attachments) && it.client_attachments.length) ? h("div", { className: "krh-sec", style: { marginTop: "6px" } },
+                h("div", { className: "krh-sec-h" }, h("span", null, t.clientAttachmentsHeader)),
+                h("div", { style: { display: "flex", flexWrap: "wrap", gap: "8px" } },
+                  ...it.client_attachments.map((att, idx) => {
+                    const resolved = resolveMediaUrl(att.url, settings.baseUrl);
+                    const isVid = String(att.content_type || "").startsWith("video/");
+                    return isVid
+                      ? h("a", { key: idx, href: resolved, target: "_blank", className: "krh-btn sm", style: { textDecoration: "none" } }, `🎬 ${att.filename || "Video"}`)
+                      : h("a", { key: idx, href: resolved, target: "_blank" },
+                          h("img", { src: resolved, alt: att.filename || "attachment", className: "krh-thumb" }),
+                        );
+                  }),
+                ),
+              ) : null,
               steps.length ? h("div", { className: "krh-sec", style: { marginTop: "6px" } },
                 h("div", { className: "krh-sec-h" }, h("span", null, t.checklistHeader), h("span", null, t.checkedOf(doneCount, steps.length))),
                 ...steps.map((step, idx) => {
@@ -1321,17 +1547,113 @@ export function apply(ctx) {
                   );
                 }),
               ) : null,
+              h("div", {
+                className: "krh-sec",
+                style: {
+                  border: `1.5px dashed ${uatDragging ? "#7c3aed" : "rgba(148,163,184,0.38)"}`,
+                  borderRadius: "8px",
+                  padding: "10px",
+                  marginTop: "6px",
+                  background: uatDragging ? "rgba(124,58,237,0.08)" : "transparent",
+                },
+                onDragOver: (e) => { e.preventDefault(); setUatDragging(true); },
+                onDragLeave: () => setUatDragging(false),
+                onDrop: (e) => {
+                  e.preventDefault();
+                  setUatDragging(false);
+                  if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+                    handleUatFilesSelected(it, e.dataTransfer.files);
+                  }
+                },
+                onPaste: (e) => {
+                  const files = e.clipboardData && e.clipboardData.files;
+                  if (files && files.length) {
+                    e.preventDefault();
+                    handleUatFilesSelected(it, files);
+                  }
+                },
+              },
+                h("input", {
+                  ref: uatFileInputRef,
+                  type: "file",
+                  multiple: true,
+                  accept: "image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/webm",
+                  style: { display: "none" },
+                  onChange: (e) => { if (e.target.files && e.target.files.length) handleUatFilesSelected(it, e.target.files); },
+                }),
+                h("div", { className: "krh-actions", style: { alignItems: "center" } },
+                  h("button", {
+                    type: "button",
+                    className: "krh-btn sm",
+                    onClick: () => uatFileInputRef.current && uatFileInputRef.current.click(),
+                  }, t.addMedia),
+                  h("span", { style: { fontSize: "11.5px", opacity: 0.7 } }, t.dropMediaHint),
+                ),
+                uatUploadErr ? h("div", { className: "krh-err-row", style: { marginTop: "6px" } }, h("span", null, uatUploadErr)) : null,
+                uatFiles.length ? h("div", { style: { display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "8px" } },
+                  ...uatFiles.map((f) => h("div", {
+                    key: f.id,
+                    style: {
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      padding: "4px 8px",
+                      borderRadius: "6px",
+                      border: "1px solid rgba(148,163,184,0.3)",
+                      fontSize: "12px",
+                      maxWidth: "240px",
+                    },
+                  },
+                    f.previewUrl
+                      ? h("img", { src: f.previewUrl, alt: f.name, style: { width: "32px", height: "32px", objectFit: "cover", borderRadius: "4px" } })
+                      : h("span", null, f.kind === "video" ? "🎬" : "🖼"),
+                    h("div", { style: { minWidth: 0, flex: 1 } },
+                      h("div", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, f.name),
+                      h("div", { style: { fontSize: "10.5px", opacity: 0.7 } },
+                        f.status === "uploading"
+                          ? t.mediaUploading(f.progress)
+                          : (f.status === "error" ? (f.error || "Error") : `${t.mediaUploaded} (${(f.size / (1024 * 1024)).toFixed(1)} MB)`),
+                      ),
+                    ),
+                    h("button", {
+                      type: "button",
+                      className: "krh-btn sm",
+                      title: t.removeFile,
+                      style: { padding: "2px 6px" },
+                      onClick: () => removeUatFile(f.id),
+                    }, "×"),
+                  )),
+                ) : null,
+                h("input", {
+                  className: "krh-input",
+                  style: { marginTop: "6px" },
+                  placeholder: t.proofPlaceholder,
+                  value: proofLink,
+                  onChange: (e) => setProofLink(e.target.value),
+                }),
+              ),
               h("div", { className: "krh-actions", style: { marginTop: "6px" } },
-                h("button", { className: "krh-btn ok", onClick: () => doUat(it, "approve", true) }, t.approveProd),
+                h("button", {
+                  className: "krh-btn ok",
+                  disabled: uatFiles.some((f) => f.status === "uploading"),
+                  onClick: () => doUat(it, "approve", true),
+                }, t.approveProd),
                 h("button", { className: "krh-btn warn", onClick: () => setShowKick(!showKick) }, t.requestChanges),
               ),
               showKick ? h("div", { className: "krh-sec", style: { borderTop: "1px solid rgba(148,163,184,0.22)", paddingTop: "10px" } },
                 h("textarea", { className: "krh-input", rows: 3, placeholder: t.kickPlaceholder, value: kickReason, onChange: (e) => setKickReason(e.target.value) }),
-                h("input", { className: "krh-input", placeholder: t.proofPlaceholder, value: proofLink, onChange: (e) => setProofLink(e.target.value) }),
                 restate ? renderRichBox(restate) : null,
                 h("div", { className: "krh-actions" },
-                  h("button", { className: "krh-btn solid sm", onClick: () => doUat(it, "request_changes", false) }, t.confirmWith(assistant)),
-                  restate ? h("button", { className: "krh-btn warn sm", onClick: () => doUat(it, "request_changes", true) }, t.sendBackBacklog) : null,
+                  h("button", {
+                    className: "krh-btn solid sm",
+                    disabled: uatFiles.some((f) => f.status === "uploading"),
+                    onClick: () => doUat(it, "request_changes", false),
+                  }, t.confirmWith(assistant)),
+                  restate ? h("button", {
+                    className: "krh-btn warn sm",
+                    disabled: uatFiles.some((f) => f.status === "uploading"),
+                    onClick: () => doUat(it, "request_changes", true),
+                  }, t.sendBackBacklog) : null,
                 ),
               ) : null,
             ) : null,

@@ -1,7 +1,7 @@
 {
   "id": "kreativreason.hyperion-delivery",
   "name": "Delivery Hub",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "apiVersion": 1,
   "description": "4-column client delivery board inside Buzz with Guided Video UAT, Questions Popup, Quote Approval, How-To Guides, and in-your-own-words intake.",
   "discovery": {
@@ -11,7 +11,8 @@
   "host": {
     "networkOrigins": [
       "https://hyperion-control-plane-cneo54h3jq-ew.a.run.app",
-      "https://raw.githubusercontent.com"
+      "https://raw.githubusercontent.com",
+      "https://storage.googleapis.com"
     ]
   }
 }
