@@ -395,42 +395,85 @@ export function resolveAgentPubkeyFromRelay(relay, channelId, assistantName, con
   const cleanCfg = String(configuredPubkey || "").trim().toLowerCase();
   const channels = getSessionChannels(relay);
   const ch = channels.find((c) => c && String(c.id || "").trim().toLowerCase() === String(channelId || "").trim().toLowerCase()) || null;
-  const membersRaw = (ch && (Array.isArray(ch.members) ? ch.members : (Array.isArray(ch.memberPubkeys) ? ch.memberPubkeys : []))) || [];
   const wanted = String(assistantName || "").trim().toLowerCase();
 
-  // When a pubkey is explicitly configured, NEVER fall back to name matching (impostor protection).
-  if (cleanCfg) {
-    if (!PUBKEY_RE.test(cleanCfg)) return "";
-    if (!membersRaw.length) return "";
-    const inMembers = membersRaw.some((m) => {
-      const pk = typeof m === "string" ? m : (m && (m.pubkey || m.id || ""));
-      return String(pk).trim().toLowerCase() === cleanCfg;
-    });
-    return inMembers ? cleanCfg : "";
-  }
-
   let profiles = null;
+  let sessionAgents = [];
   try {
     const snap = relay && typeof relay.snapshot === "function" ? relay.snapshot() : null;
     const s = snap && snap.session;
     if (s && s.profiles) {
       profiles = typeof s.profiles.snapshot === "function" ? s.profiles.snapshot() : s.profiles;
     }
+    if (s && s.agents) {
+      const rawAgents =
+        typeof s.agents.list === "function"
+          ? s.agents.list()
+          : (typeof s.agents.snapshot === "function" ? s.agents.snapshot() : s.agents);
+      if (Array.isArray(rawAgents)) sessionAgents = rawAgents;
+      else if (rawAgents && Array.isArray(rawAgents.agents)) sessionAgents = rawAgents.agents;
+      else if (rawAgents && Array.isArray(rawAgents.items)) sessionAgents = rawAgents.items;
+      else if (rawAgents && typeof rawAgents === "object") sessionAgents = Object.values(rawAgents);
+    }
   } catch { /* ignore */ }
+
+  // Collect People + Agents from the channel (Buzz separates `members` and `agents` on channels,
+  // and Public channels may expose agents via `ch.agents`, `ch.agentPubkeys`, or `session.agents`).
+  const candidateSources = [
+    ch && ch.members,
+    ch && ch.memberPubkeys,
+    ch && ch.agents,
+    ch && ch.agentPubkeys,
+    ch && ch.participants,
+    ch && ch.owners,
+    ch && ch.admins,
+    sessionAgents,
+  ];
+  const membersRaw = [];
+  for (const src of candidateSources) {
+    if (Array.isArray(src)) membersRaw.push(...src);
+  }
+
+  // When a pubkey is explicitly configured, NEVER fall back to name matching (impostor protection).
+  if (cleanCfg) {
+    if (!PUBKEY_RE.test(cleanCfg)) return "";
+    const inMembers = membersRaw.some((m) => {
+      const pk = typeof m === "string" ? m : (m && (m.pubkey || m.id || ""));
+      return String(pk).trim().toLowerCase() === cleanCfg;
+    });
+    if (inMembers) return cleanCfg;
+    if (profiles && typeof profiles === "object") {
+      const hasProfile = Object.keys(profiles).some((k) => String(k).trim().toLowerCase() === cleanCfg);
+      if (hasProfile) return cleanCfg;
+    }
+    return "";
+  }
+
+  const matchesWanted = (prof) => {
+    if (!prof || typeof prof !== "object") return false;
+    const names = [
+      prof.displayName,
+      prof.display_name,
+      prof.name,
+      prof.handle,
+      prof.nip05,
+    ].map((v) => String(v || "").trim().toLowerCase()).filter(Boolean);
+    return Boolean(wanted && names.some((n) => n === wanted || n.startsWith(`${wanted}@`)));
+  };
 
   for (const m of membersRaw) {
     const pk = String(typeof m === "string" ? m : (m && (m.pubkey || m.id || ""))).trim().toLowerCase();
     if (!PUBKEY_RE.test(pk)) continue;
     const prof = (typeof m === "object" && m) || (profiles && profiles[pk]) || null;
-    const names = [
-      prof && prof.displayName,
-      prof && prof.display_name,
-      prof && prof.name,
-      prof && prof.handle,
-      prof && prof.nip05,
-    ].map((v) => String(v || "").trim().toLowerCase()).filter(Boolean);
-    if (wanted && names.some((n) => n === wanted || n.startsWith(`${wanted}@`))) {
-      return pk;
+    if (matchesWanted(prof)) return pk;
+  }
+
+  // Fallback for public channels where Buzz omits agent entries from channel snapshots but caches profiles
+  if (profiles && typeof profiles === "object") {
+    for (const [rawPk, prof] of Object.entries(profiles)) {
+      const pk = String(rawPk || "").trim().toLowerCase();
+      if (!PUBKEY_RE.test(pk)) continue;
+      if (matchesWanted(prof)) return pk;
     }
   }
   return "";
