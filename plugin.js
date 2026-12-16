@@ -889,10 +889,11 @@ function createAuthApi(host, relay) {
   }
 
   function watchBuzzReply(sent, ticketId, agentPubkey, onReply) {
-    if (!relay || !sent || !sent.ok || !agentPubkey || !PUBKEY_RE.test(agentPubkey)) {
+    if (!relay || !sent || !sent.ok) {
       onReply(null, "not_connected");
       return () => {};
     }
+    const validAgentPk = agentPubkey && PUBKEY_RE.test(agentPubkey) ? agentPubkey.toLowerCase() : "";
     let view = null;
     let off = null;
     let poll = null;
@@ -911,12 +912,21 @@ function createAuthApi(host, relay) {
       if (!s || typeof s.observe !== "function") { onReply(null, "not_connected"); return stop; }
       if (s.channels && typeof s.channels.ensure === "function") s.channels.ensure(sent.channelId);
       const since = sent.createdAt - 120;
-      view = s.observe([{ kinds: [9], "#h": [sent.channelId], authors: [agentPubkey], since, limit: 30 }]);
+      const myPubkey = String(s.pubkey || (s.identity && s.identity.pubkey) || sent.pubkey || "").trim().toLowerCase();
+      const filter = { kinds: [9], "#h": [sent.channelId], since, limit: 30 };
+      if (validAgentPk) filter.authors = [validAgentPk];
+      view = s.observe([filter]);
       const check = () => {
         if (done) return;
         const events = (view.snapshot() && view.snapshot().events) || [];
         const hit = events
-          .filter((e) => e && e.kind === 9 && e.pubkey === agentPubkey && e.created_at >= since && typeof e.content === "string" && e.content.trim())
+          .filter((e) => {
+            if (!e || e.kind !== 9 || e.id === sent.id || e.created_at < since) return false;
+            if (typeof e.content !== "string" || !e.content.trim()) return false;
+            const epk = String(e.pubkey || "").trim().toLowerCase();
+            if (validAgentPk) return epk === validAgentPk;
+            return !myPubkey || epk !== myPubkey;
+          })
           .filter((e) => (e.tags || []).some((t) => (t[0] === "e" && t[1] === sent.id) || (t[0] === "t" && t[1] === ticketId)) || e.content.includes(ticketId))
           .sort((a, b) => a.created_at - b.created_at)[0];
         if (hit) {
@@ -1319,7 +1329,7 @@ export function apply(ctx) {
         if (replyText) {
           finishWorking(item.linear_id, null);
         } else if (reason === "not_connected") {
-          finishWorking(item.linear_id, { error: true, text: effectiveAgentPk ? t.notConnectedChat(assistant) : t.noAssistantResolved(assistant), retry: retryReq });
+          finishWorking(item.linear_id, { error: true, text: t.notConnectedChat(assistant), retry: retryReq });
         } else {
           finishWorking(item.linear_id, { error: true, text: t.noReply(assistant), retry: retryReq });
         }
