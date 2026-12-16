@@ -398,27 +398,15 @@ export function resolveAgentPubkeyFromRelay(relay, channelId, assistantName, con
   const wanted = String(assistantName || "").trim().toLowerCase();
 
   let profiles = null;
-  let sessionAgents = [];
   try {
     const snap = relay && typeof relay.snapshot === "function" ? relay.snapshot() : null;
     const s = snap && snap.session;
     if (s && s.profiles) {
       profiles = typeof s.profiles.snapshot === "function" ? s.profiles.snapshot() : s.profiles;
     }
-    if (s && s.agents) {
-      const rawAgents =
-        typeof s.agents.list === "function"
-          ? s.agents.list()
-          : (typeof s.agents.snapshot === "function" ? s.agents.snapshot() : s.agents);
-      if (Array.isArray(rawAgents)) sessionAgents = rawAgents;
-      else if (rawAgents && Array.isArray(rawAgents.agents)) sessionAgents = rawAgents.agents;
-      else if (rawAgents && Array.isArray(rawAgents.items)) sessionAgents = rawAgents.items;
-      else if (rawAgents && typeof rawAgents === "object") sessionAgents = Object.values(rawAgents);
-    }
   } catch { /* ignore */ }
 
-  // Collect People + Agents from the channel (Buzz separates `members` and `agents` on channels,
-  // and Public channels may expose agents via `ch.agents`, `ch.agentPubkeys`, or `session.agents`).
+  // Collect People + Agents from the channel only (Buzz separates `members` and `agents` on channels).
   const candidateSources = [
     ch && ch.members,
     ch && ch.memberPubkeys,
@@ -427,7 +415,6 @@ export function resolveAgentPubkeyFromRelay(relay, channelId, assistantName, con
     ch && ch.participants,
     ch && ch.owners,
     ch && ch.admins,
-    sessionAgents,
   ];
   const membersRaw = [];
   for (const src of candidateSources) {
@@ -437,16 +424,12 @@ export function resolveAgentPubkeyFromRelay(relay, channelId, assistantName, con
   // When a pubkey is explicitly configured, NEVER fall back to name matching (impostor protection).
   if (cleanCfg) {
     if (!PUBKEY_RE.test(cleanCfg)) return "";
+    if (!membersRaw.length) return "";
     const inMembers = membersRaw.some((m) => {
       const pk = typeof m === "string" ? m : (m && (m.pubkey || m.id || ""));
       return String(pk).trim().toLowerCase() === cleanCfg;
     });
-    if (inMembers) return cleanCfg;
-    if (profiles && typeof profiles === "object") {
-      const hasProfile = Object.keys(profiles).some((k) => String(k).trim().toLowerCase() === cleanCfg);
-      if (hasProfile) return cleanCfg;
-    }
-    return "";
+    return inMembers ? cleanCfg : "";
   }
 
   const matchesWanted = (prof) => {
@@ -466,15 +449,6 @@ export function resolveAgentPubkeyFromRelay(relay, channelId, assistantName, con
     if (!PUBKEY_RE.test(pk)) continue;
     const prof = (typeof m === "object" && m) || (profiles && profiles[pk]) || null;
     if (matchesWanted(prof)) return pk;
-  }
-
-  // Fallback for public channels where Buzz omits agent entries from channel snapshots but caches profiles
-  if (profiles && typeof profiles === "object") {
-    for (const [rawPk, prof] of Object.entries(profiles)) {
-      const pk = String(rawPk || "").trim().toLowerCase();
-      if (!PUBKEY_RE.test(pk)) continue;
-      if (matchesWanted(prof)) return pk;
-    }
   }
   return "";
 }
@@ -889,11 +863,10 @@ function createAuthApi(host, relay) {
   }
 
   function watchBuzzReply(sent, ticketId, agentPubkey, onReply) {
-    if (!relay || !sent || !sent.ok) {
+    if (!relay || !sent || !sent.ok || !agentPubkey || !PUBKEY_RE.test(agentPubkey)) {
       onReply(null, "not_connected");
       return () => {};
     }
-    const validAgentPk = agentPubkey && PUBKEY_RE.test(agentPubkey) ? agentPubkey.toLowerCase() : "";
     let view = null;
     let off = null;
     let poll = null;
@@ -912,21 +885,12 @@ function createAuthApi(host, relay) {
       if (!s || typeof s.observe !== "function") { onReply(null, "not_connected"); return stop; }
       if (s.channels && typeof s.channels.ensure === "function") s.channels.ensure(sent.channelId);
       const since = sent.createdAt - 120;
-      const myPubkey = String(s.pubkey || (s.identity && s.identity.pubkey) || sent.pubkey || "").trim().toLowerCase();
-      const filter = { kinds: [9], "#h": [sent.channelId], since, limit: 30 };
-      if (validAgentPk) filter.authors = [validAgentPk];
-      view = s.observe([filter]);
+      view = s.observe([{ kinds: [9], "#h": [sent.channelId], authors: [agentPubkey], since, limit: 30 }]);
       const check = () => {
         if (done) return;
         const events = (view.snapshot() && view.snapshot().events) || [];
         const hit = events
-          .filter((e) => {
-            if (!e || e.kind !== 9 || e.id === sent.id || e.created_at < since) return false;
-            if (typeof e.content !== "string" || !e.content.trim()) return false;
-            const epk = String(e.pubkey || "").trim().toLowerCase();
-            if (validAgentPk) return epk === validAgentPk;
-            return !myPubkey || epk !== myPubkey;
-          })
+          .filter((e) => e && e.kind === 9 && e.pubkey === agentPubkey && e.created_at >= since && typeof e.content === "string" && e.content.trim())
           .filter((e) => (e.tags || []).some((t) => (t[0] === "e" && t[1] === sent.id) || (t[0] === "t" && t[1] === ticketId)) || e.content.includes(ticketId))
           .sort((a, b) => a.created_at - b.created_at)[0];
         if (hit) {
@@ -1329,7 +1293,7 @@ export function apply(ctx) {
         if (replyText) {
           finishWorking(item.linear_id, null);
         } else if (reason === "not_connected") {
-          finishWorking(item.linear_id, { error: true, text: t.notConnectedChat(assistant), retry: retryReq });
+          finishWorking(item.linear_id, { error: true, text: effectiveAgentPk ? t.notConnectedChat(assistant) : t.noAssistantResolved(assistant), retry: retryReq });
         } else {
           finishWorking(item.linear_id, { error: true, text: t.noReply(assistant), retry: retryReq });
         }
