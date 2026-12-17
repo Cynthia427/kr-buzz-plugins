@@ -4,7 +4,7 @@
 // Video + Screenshot Gallery, and interactive DE/EN UAT Checklists.
 
 const DEFAULT_BASE_URL = "https://hyperion-control-plane-cneo54h3jq-ew.a.run.app";
-const PLUGIN_VERSION = "2.3.0";
+const PLUGIN_VERSION = "2.3.1";
 const LATEST_MANIFEST_URL = "https://raw.githubusercontent.com/Cynthia427/kr-buzz-plugins/main/manifest.json";
 const STORAGE_KEY = "kr.hyperion.delivery.settings.v2";
 const THREAD_ROOTS_KEY = "kr.hyperion.delivery.roots.v1";
@@ -141,7 +141,7 @@ const I18N = {
     alsoPosted: (a) => `Auch im Buzz-Chat mit ${a} gepostet.`,
     notConnectedChat: (a) => `Buzz-Relay ist noch nicht bereit — Nachricht an @${a} konnte nicht gesendet werden.`,
     noChannelResolved: "Kein #qa-review-Kanal in dieser Buzz-Community gefunden. Bitte Kanal-Mitgliedschaft aktualisieren.",
-    noAssistantResolved: (a) => `@${a} wurde in der Mitgliederliste von #qa-review nicht gefunden.`,
+    noAssistantConfigured: (a) => `@${a} hat keinen konfigurierten Assistenten-Schlüssel in Hyperion.`,
     sendFailed: (a, reason) => `Nachricht an @${a} wurde vom Relay abgelehnt${reason ? ` (${reason})` : ""}.`,
     noReply: (a) => `Noch keine Antwort von @${a} nach 45 s — prüfe den Buzz-Chat oder versuche es erneut.`,
     working: (a, id) => `${a} liest ${id}…`,
@@ -203,7 +203,7 @@ const I18N = {
     alsoPosted: (a) => `Also posted in your Buzz chat with ${a}.`,
     notConnectedChat: (a) => `Buzz relay is not ready yet — could not send to @${a}.`,
     noChannelResolved: "No #qa-review channel found in the active Buzz community. Please refresh channel membership.",
-    noAssistantResolved: (a) => `@${a} was not found in #qa-review channel members.`,
+    noAssistantConfigured: (a) => `@${a} has no configured assistant pubkey in Hyperion.`,
     sendFailed: (a, reason) => `Message to @${a} was refused or failed to deliver${reason ? ` (${reason})` : ""}.`,
     noReply: (a) => `No reply from @${a} after 45 s — check Buzz chat or try again.`,
     working: (a, id) => `${a} is reading ${id}…`,
@@ -317,13 +317,12 @@ function loadSettings() {
         baseUrl: String(raw.baseUrl || DEFAULT_BASE_URL).trim().replace(/\/+$/, "") || DEFAULT_BASE_URL,
         portalToken: String(raw.portalToken || "").trim(),
         channelId: String(raw.channelId || "").trim(),
-        agentPubkey: String(raw.agentPubkey || "").trim().toLowerCase(),
       };
     }
   } catch {
     // ignore
   }
-  return { clientSlug: fallbackSlug, baseUrl: DEFAULT_BASE_URL, portalToken: "", channelId: "", agentPubkey: "" };
+  return { clientSlug: fallbackSlug, baseUrl: DEFAULT_BASE_URL, portalToken: "", channelId: "" };
 }
 
 export function normalizeClientSlug(raw) {
@@ -391,66 +390,11 @@ export function resolveChannelIdFromRelay(relay, rawInput) {
   return exactQa ? exactQa.id.trim() : "";
 }
 
-export function resolveAgentPubkeyFromRelay(relay, channelId, assistantName, configuredPubkey) {
-  const cleanCfg = String(configuredPubkey || "").trim().toLowerCase();
-  const channels = getSessionChannels(relay);
-  const ch = channels.find((c) => c && String(c.id || "").trim().toLowerCase() === String(channelId || "").trim().toLowerCase()) || null;
-  const wanted = String(assistantName || "").trim().toLowerCase();
-
-  let profiles = null;
-  try {
-    const snap = relay && typeof relay.snapshot === "function" ? relay.snapshot() : null;
-    const s = snap && snap.session;
-    if (s && s.profiles) {
-      profiles = typeof s.profiles.snapshot === "function" ? s.profiles.snapshot() : s.profiles;
-    }
-  } catch { /* ignore */ }
-
-  // Collect People + Agents from the channel only (Buzz separates `members` and `agents` on channels).
-  const candidateSources = [
-    ch && ch.members,
-    ch && ch.memberPubkeys,
-    ch && ch.agents,
-    ch && ch.agentPubkeys,
-    ch && ch.participants,
-    ch && ch.owners,
-    ch && ch.admins,
-  ];
-  const membersRaw = [];
-  for (const src of candidateSources) {
-    if (Array.isArray(src)) membersRaw.push(...src);
-  }
-
-  // When a pubkey is explicitly configured, NEVER fall back to name matching (impostor protection).
-  if (cleanCfg) {
-    if (!PUBKEY_RE.test(cleanCfg)) return "";
-    if (!membersRaw.length) return "";
-    const inMembers = membersRaw.some((m) => {
-      const pk = typeof m === "string" ? m : (m && (m.pubkey || m.id || ""));
-      return String(pk).trim().toLowerCase() === cleanCfg;
-    });
-    return inMembers ? cleanCfg : "";
-  }
-
-  const matchesWanted = (prof) => {
-    if (!prof || typeof prof !== "object") return false;
-    const names = [
-      prof.displayName,
-      prof.display_name,
-      prof.name,
-      prof.handle,
-      prof.nip05,
-    ].map((v) => String(v || "").trim().toLowerCase()).filter(Boolean);
-    return Boolean(wanted && names.some((n) => n === wanted || n.startsWith(`${wanted}@`)));
-  };
-
-  for (const m of membersRaw) {
-    const pk = String(typeof m === "string" ? m : (m && (m.pubkey || m.id || ""))).trim().toLowerCase();
-    if (!PUBKEY_RE.test(pk)) continue;
-    const prof = (typeof m === "object" && m) || (profiles && profiles[pk]) || null;
-    if (matchesWanted(prof)) return pk;
-  }
-  return "";
+// HYP-508: Single-owner pinned assistant identity. Hyperion's /v1/portal/{slug}/board
+// supplies the verified 64-char hex pubkey; never fall back to name lookup in relay snapshots.
+export function resolvePinnedAssistantPubkey(boardAssistantPubkey) {
+  const pk = String(boardAssistantPubkey || "").trim().toLowerCase();
+  return PUBKEY_RE.test(pk) ? pk : "";
 }
 
 export function extractOutboxEntryStatus(snapshot, eventId) {
@@ -606,7 +550,35 @@ export function clearWorkingMessage(list) {
   return (Array.isArray(list) ? list : []).filter((m) => !m || !m.working);
 }
 
-function createAuthApi(host, relay) {
+export function dispatchLiveMention({
+  api,
+  channelIdSetting,
+  boardAssistantPubkey,
+  assistant,
+  prompt,
+  ticketId,
+  opts = {},
+  t,
+}) {
+  const resolvedCh = api.resolveChannelId(channelIdSetting);
+  const effectiveAgentPk = resolvePinnedAssistantPubkey(boardAssistantPubkey);
+  if (!resolvedCh) {
+    return { ok: false, errorText: t.noChannelResolved, effectiveAgentPk: "" };
+  }
+  if (!effectiveAgentPk) {
+    return { ok: false, errorText: t.noAssistantConfigured(assistant), effectiveAgentPk: "" };
+  }
+  const sent = api.sendBuzzChat(resolvedCh, prompt, ticketId, effectiveAgentPk, opts);
+  if (!sent.ok) {
+    const errorText = sent.errorCode === "no_channel"
+      ? t.noChannelResolved
+      : (sent.errorCode === "relay_not_ready" ? t.notConnectedChat(assistant) : t.sendFailed(assistant, sent.reason));
+    return { ok: false, errorText, effectiveAgentPk };
+  }
+  return { ok: true, sent, effectiveAgentPk };
+}
+
+export function createAuthApi(host, relay) {
   let sessionTok = null; // { value, until, clients, is_admin }
   let pendingSignIn = null;
 
@@ -773,10 +745,6 @@ function createAuthApi(host, relay) {
     return resolveChannelIdFromRelay(relay, rawInput);
   }
 
-  function resolveAgentPubkey(channelId, assistantName, configuredPubkey) {
-    return resolveAgentPubkeyFromRelay(relay, channelId, assistantName, configuredPubkey);
-  }
-
   function sendBuzzChat(channelId, text, ticketId, agentPubkey, opts = {}) {
     try {
       if (!relay || typeof relay.snapshot !== "function") return { ok: false, errorCode: "relay_not_ready" };
@@ -922,7 +890,6 @@ function createAuthApi(host, relay) {
     call,
     resolveInitialSlug,
     resolveChannelId,
-    resolveAgentPubkey,
     sendBuzzChat,
     observeTicketThread,
     uploadClientFile,
@@ -1246,27 +1213,28 @@ export function apply(ctx) {
       const prompt = isSummarize
         ? `@${assistant} summarize ${item.linear_id} (${item.title}). Please answer in ${langName}.`
         : `@${assistant} ${text} (${item.linear_id}). Please answer in ${langName}.`;
-      const resolvedCh = api.resolveChannelId(settings.channelId);
-      const effectiveAgentPk = api.resolveAgentPubkey(resolvedCh, assistant, settings.agentPubkey);
-      if (!resolvedCh) {
-        finishWorking(item.linear_id, { error: true, text: t.noChannelResolved, retry: retryReq });
-        return false;
-      }
       const rt = relayThreads[item.linear_id] || {};
       const rootEventId = rt.rootId || loadThreadRoots()[item.linear_id] || "";
       const lastEv = Array.isArray(rt.events) && rt.events.length ? rt.events[rt.events.length - 1] : null;
-      const sent = api.sendBuzzChat(resolvedCh, prompt, item.linear_id, effectiveAgentPk, {
-        rootEventId,
-        replyToEventId: lastEv ? lastEv.id : "",
-        attachmentUrl: opts.attachmentUrl || "",
+      const dispatched = dispatchLiveMention({
+        api,
+        channelIdSetting: settings.channelId,
+        boardAssistantPubkey: board && board.assistant_pubkey,
+        assistant,
+        prompt,
+        ticketId: item.linear_id,
+        opts: {
+          rootEventId,
+          replyToEventId: lastEv ? lastEv.id : "",
+          attachmentUrl: opts.attachmentUrl || "",
+        },
+        t,
       });
-      if (!sent.ok) {
-        const errMsg = sent.errorCode === "no_channel"
-          ? t.noChannelResolved
-          : (sent.errorCode === "relay_not_ready" ? t.notConnectedChat(assistant) : t.sendFailed(assistant, sent.reason));
-        finishWorking(item.linear_id, { error: true, text: errMsg, retry: retryReq });
+      if (!dispatched.ok) {
+        finishWorking(item.linear_id, { error: true, text: dispatched.errorText, retry: retryReq });
         return false;
       }
+      const { sent, effectiveAgentPk } = dispatched;
       if (sent.rootEventId) saveThreadRoot(item.linear_id, sent.rootEventId);
       setWorking(item.linear_id, t.working(assistant, item.linear_id));
       let stopOutbox = () => {};
@@ -1293,7 +1261,7 @@ export function apply(ctx) {
         if (replyText) {
           finishWorking(item.linear_id, null);
         } else if (reason === "not_connected") {
-          finishWorking(item.linear_id, { error: true, text: effectiveAgentPk ? t.notConnectedChat(assistant) : t.noAssistantResolved(assistant), retry: retryReq });
+          finishWorking(item.linear_id, { error: true, text: effectiveAgentPk ? t.notConnectedChat(assistant) : t.noAssistantConfigured(assistant), retry: retryReq });
         } else {
           finishWorking(item.linear_id, { error: true, text: t.noReply(assistant), retry: retryReq });
         }
@@ -1699,7 +1667,7 @@ export function apply(ctx) {
             // 3. Live Buzz Chat with @Zeus / @Chanel / @Sol (on EVERY ticket!)
             (() => {
               const chId = api.resolveChannelId(settings.channelId);
-              const agentPk = api.resolveAgentPubkey(chId, assistant, settings.agentPubkey);
+              const agentPk = resolvePinnedAssistantPubkey(board && board.assistant_pubkey);
               const rt = relayThreads[it.linear_id] || { rootId: "", events: [] };
               const liveMsgs = (rt.events || []).map((ev) => ({
                 id: ev.id,
@@ -1787,7 +1755,7 @@ export function apply(ctx) {
 
     const langBadgeText = effectiveMode === "de_en" ? "DE + EN" : (effectiveMode === "de" ? "DE" : "EN");
     const healthChannelId = api.resolveChannelId(settings.channelId);
-    const healthAgentPk = api.resolveAgentPubkey(healthChannelId, assistant, settings.agentPubkey);
+    const healthAgentPk = resolvePinnedAssistantPubkey(board && board.assistant_pubkey);
     const versionOk = latestVersion.state === "ok" && latestVersion.version === PLUGIN_VERSION;
     const versionTip = latestVersion.state === "ok"
       ? (versionOk ? `Plugin v${PLUGIN_VERSION} (up to date)` : `Update available: installed v${PLUGIN_VERSION}, latest v${latestVersion.version}`)
@@ -1795,7 +1763,7 @@ export function apply(ctx) {
     const healthChecks = [
       { ok: versionOk, label: "v", tip: versionTip },
       { ok: Boolean(healthChannelId), label: "ch", tip: healthChannelId ? `Channel resolved (${healthChannelId.slice(0, 8)}…)` : t.noChannelResolved },
-      { ok: Boolean(healthAgentPk), label: "ai", tip: healthAgentPk ? `Assistant @${assistant} reachable` : t.noAssistantResolved(assistant) },
+      { ok: Boolean(healthAgentPk), label: "ai", tip: healthAgentPk ? `Assistant @${assistant} pinned (${healthAgentPk.slice(0, 8)}…)` : t.noAssistantConfigured(assistant) },
       { ok: Boolean(board) && !err, label: "cp", tip: (board && !err) ? "Control plane reachable" : (err || "Control plane unreachable") },
     ];
 
@@ -1931,7 +1899,6 @@ export function apply(ctx) {
     const [clientSlug, setClientSlug] = React.useState(initial.clientSlug);
     const [portalToken, setPortalToken] = React.useState(initial.portalToken || "");
     const [channelId, setChannelId] = React.useState(initial.channelId || "");
-    const [agentPubkey, setAgentPubkey] = React.useState(initial.agentPubkey || "");
     const [baseUrl, setBaseUrl] = React.useState(initial.baseUrl);
     const [saved, setSaved] = React.useState(false);
 
@@ -1946,9 +1913,6 @@ export function apply(ctx) {
       h("label", null, "Buzz Channel ID for live @Assistant replies (optional)",
         h("input", { className: "krh-input", placeholder: "e.g. #qa-review channel ID", style: { marginTop: "4px" }, value: channelId, onChange: (e) => { setChannelId(e.target.value); setSaved(false); } }),
       ),
-      h("label", null, "Assistant Buzz Pubkey (64-char hex, optional)",
-        h("input", { className: "krh-input", placeholder: "64-char hex pubkey of @Zeus / @Chanel / @Sol", style: { marginTop: "4px" }, value: agentPubkey, onChange: (e) => { setAgentPubkey(e.target.value); setSaved(false); } }),
-      ),
       h("label", null, "Hyperion Control Plane URL",
         h("input", { className: "krh-input", style: { marginTop: "4px" }, value: baseUrl, onChange: (e) => { setBaseUrl(e.target.value); setSaved(false); } }),
       ),
@@ -1960,7 +1924,6 @@ export function apply(ctx) {
               clientSlug: normalizeClientSlug(clientSlug),
               portalToken: portalToken.trim(),
               channelId: channelId.trim(),
-              agentPubkey: agentPubkey.trim().toLowerCase(),
               baseUrl: baseUrl.trim().replace(/\/+$/, "") || DEFAULT_BASE_URL,
             });
             setSaved(true);
