@@ -4,7 +4,7 @@
 // Video + Screenshot Gallery, and interactive DE/EN UAT Checklists.
 
 const DEFAULT_BASE_URL = "https://hyperion-control-plane-cneo54h3jq-ew.a.run.app";
-const PLUGIN_VERSION = "2.3.2";
+const PLUGIN_VERSION = "2.3.3";
 const LATEST_MANIFEST_URL = "https://raw.githubusercontent.com/Cynthia427/kr-buzz-plugins/main/manifest.json";
 const STORAGE_KEY = "kr.hyperion.delivery.settings.v2";
 const THREAD_ROOTS_KEY = "kr.hyperion.delivery.roots.v1";
@@ -299,6 +299,42 @@ export function bytesToBase64(bytes) {
   let bin = "";
   for (let i = 0; i < arr.length; i += 1) bin += String.fromCharCode(arr[i]);
   return btoa(bin);
+}
+
+export const UAT_CHUNK_BYTES = 512 * 1024; // 512 KiB raw -> ~699 KB base64 JSON, safely below Buzz's 1 MiB host.request cap.
+
+export async function uploadChunkedViaApi(apiCall, slug, linearId, fullBytes, { filename, contentType, clientDigest, onProgress } = {}) {
+  const bytes = fullBytes instanceof Uint8Array ? fullBytes : new Uint8Array(fullBytes);
+  const totalChunks = Math.max(1, Math.ceil(bytes.length / UAT_CHUNK_BYTES));
+  const headerB64 = bytesToBase64(bytes.slice(0, 64));
+  const basePath = `/v1/portal/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(linearId)}/upload-chunks`;
+
+  if (onProgress) onProgress(5);
+  const { data: initData } = await apiCall(`${basePath}/init`, "POST", {
+    filename: filename || "proof",
+    content_type: contentType || "",
+    size_bytes: bytes.length,
+    total_chunks: totalChunks,
+    header_b64: headerB64,
+    client_digest: clientDigest,
+  });
+  const uploadId = initData && initData.upload_id;
+  if (!uploadId) throw new Error("Chunked upload init returned no upload_id");
+
+  for (let i = 0; i < totalChunks; i += 1) {
+    const start = i * UAT_CHUNK_BYTES;
+    const end = Math.min(bytes.length, start + UAT_CHUNK_BYTES);
+    const chunkB64 = bytesToBase64(bytes.slice(start, end));
+    await apiCall(`${basePath}/${encodeURIComponent(uploadId)}`, "POST", {
+      chunk_index: i,
+      data_b64: chunkB64,
+    });
+    if (onProgress) onProgress(Math.min(92, 10 + Math.round(((i + 1) / totalChunks) * 82)));
+  }
+
+  const { data: doneData } = await apiCall(`${basePath}/${encodeURIComponent(uploadId)}/complete`, "POST", {});
+  if (onProgress) onProgress(100);
+  return doneData;
 }
 
 const toHex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -1329,23 +1365,16 @@ export function apply(ctx) {
           setUatFiles((prev) => prev.map((f) => (f.id === entryId ? { ...f, ...patch } : f)));
         };
         try {
-          // Proxy through Hyperion control plane via host.request (avoids CORS preflight failure on Linear's GCS bucket).
-          patchEntry({ progress: 20 });
+          patchEntry({ progress: 5 });
           const fullBytes = new Uint8Array(await file.arrayBuffer());
           const hashBuf = await crypto.subtle.digest("SHA-256", fullBytes);
           const clientDigest = toHex(new Uint8Array(hashBuf));
-          const dataB64 = bytesToBase64(fullBytes);
-          patchEntry({ progress: 55 });
-          const { data: doneData } = await api.call(
-            `/v1/portal/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(item.linear_id)}/upload-file`,
-            "POST",
-            {
-              filename: resolvedName,
-              content_type: check.mime,
-              data_b64: dataB64,
-              client_digest: clientDigest,
-            },
-          );
+          const doneData = await uploadChunkedViaApi(api.call, slug, item.linear_id, fullBytes, {
+            filename: resolvedName,
+            contentType: check.mime,
+            clientDigest,
+            onProgress: (pct) => patchEntry({ progress: pct }),
+          });
           patchEntry({ status: "done", progress: 100, assetUrl: doneData.asset_url });
         } catch (e) {
           const msg = String(e && e.message ? e.message : e);
