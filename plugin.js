@@ -4,7 +4,7 @@
 // Video + Screenshot Gallery, and interactive DE/EN UAT Checklists.
 
 const DEFAULT_BASE_URL = "https://hyperion-control-plane-cneo54h3jq-ew.a.run.app";
-const PLUGIN_VERSION = "2.3.3";
+const PLUGIN_VERSION = "2.3.4";
 const LATEST_MANIFEST_URL = "https://raw.githubusercontent.com/Cynthia427/kr-buzz-plugins/main/manifest.json";
 const STORAGE_KEY = "kr.hyperion.delivery.settings.v2";
 const THREAD_ROOTS_KEY = "kr.hyperion.delivery.roots.v1";
@@ -1033,6 +1033,8 @@ export function apply(ctx) {
     const [uatFiles, setUatFiles] = React.useState([]); // { id, name, kind, size, previewUrl, progress, status, assetUrl, error }
     const [uatDragging, setUatDragging] = React.useState(false);
     const [uatUploadErr, setUatUploadErr] = React.useState("");
+    const [actionErr, setActionErr] = React.useState("");
+    const [actionSubmitting, setActionSubmitting] = React.useState(false);
     const [answers, setAnswers] = React.useState({});
     const [restate, setRestate] = React.useState("");
     const [langOverride, setLangOverride] = React.useState("");
@@ -1160,6 +1162,8 @@ export function apply(ctx) {
       setUatFiles([]);
       setUatDragging(false);
       setUatUploadErr("");
+      setActionErr("");
+      setActionSubmitting(false);
       setAnswers({});
       setRestate("");
       setChatOpen(false);
@@ -1181,6 +1185,8 @@ export function apply(ctx) {
       setUatFiles([]);
       setUatDragging(false);
       setUatUploadErr("");
+      setActionErr("");
+      setActionSubmitting(false);
       setAnswers({});
       setRestate("");
       setChatOpen(false);
@@ -1317,22 +1323,38 @@ export function apply(ctx) {
       const qs = item.questions || ["Answer"];
       const list = qs.map((_, i) => (answers[i] || "").trim() ? `Q${i + 1}: ${answers[i].trim()}` : "").filter(Boolean);
       if (!list.length) return;
-      const { data } = await api.call(`/v1/portal/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(item.linear_id)}/answer`, "POST", {
-        answers: list,
-        proof_urls: proofLink.trim() ? [proofLink.trim()] : [],
-        confirm,
-      });
-      if (!confirm) { setRestate(data.confirmation_text || ""); return; }
-      closeDrawer();
-      refresh(slug);
+      setActionSubmitting(true);
+      setActionErr("");
+      try {
+        const { data } = await api.call(`/v1/portal/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(item.linear_id)}/answer`, "POST", {
+          answers: list,
+          proof_urls: proofLink.trim() ? [proofLink.trim()] : [],
+          confirm,
+        });
+        if (!confirm) { setRestate(data.confirmation_text || ""); return; }
+        closeDrawer();
+        refresh(slug);
+      } catch (e) {
+        setActionErr(String(e && e.message ? e.message : e));
+      } finally {
+        setActionSubmitting(false);
+      }
     }
 
     async function doQuoteApprove(item) {
-      await api.call(`/v1/portal/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(item.linear_id)}/approve-quote`, "POST", {
-        approved_by: "Client (Buzz)",
-      });
-      closeDrawer();
-      refresh(slug);
+      setActionSubmitting(true);
+      setActionErr("");
+      try {
+        await api.call(`/v1/portal/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(item.linear_id)}/approve-quote`, "POST", {
+          approved_by: "Client (Buzz)",
+        });
+        closeDrawer();
+        refresh(slug);
+      } catch (e) {
+        setActionErr(String(e && e.message ? e.message : e));
+      } finally {
+        setActionSubmitting(false);
+      }
     }
 
     async function handleUatFilesSelected(item, fileList) {
@@ -1390,17 +1412,25 @@ export function apply(ctx) {
     }
 
     async function doUat(item, verdict, confirm) {
-      const uploadedUrls = uatFiles.filter((f) => f.status === "done" && f.assetUrl).map((f) => f.assetUrl);
-      const allProofUrls = [...uploadedUrls, ...(proofLink.trim() ? [proofLink.trim()] : [])];
-      const { data } = await api.call(`/v1/portal/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(item.linear_id)}/uat`, "POST", {
-        verdict,
-        reason: kickReason.trim(),
-        proof_urls: allProofUrls,
-        confirm,
-      });
-      if (verdict === "request_changes" && !confirm) { setRestate(data.confirmation_text || ""); return; }
-      closeDrawer();
-      refresh(slug);
+      setActionSubmitting(true);
+      setActionErr("");
+      try {
+        const uploadedUrls = uatFiles.filter((f) => f.status === "done" && f.assetUrl).map((f) => f.assetUrl);
+        const allProofUrls = [...uploadedUrls, ...(proofLink.trim() ? [proofLink.trim()] : [])];
+        const { data } = await api.call(`/v1/portal/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(item.linear_id)}/uat`, "POST", {
+          verdict,
+          reason: kickReason.trim(),
+          proof_urls: allProofUrls,
+          confirm,
+        });
+        if (verdict === "request_changes" && !confirm) { setRestate(data.confirmation_text || ""); return; }
+        closeDrawer();
+        refresh(slug);
+      } catch (e) {
+        setActionErr(String(e && e.message ? e.message : e));
+      } finally {
+        setActionSubmitting(false);
+      }
     }
 
     function renderRichBox(text) {
@@ -1604,13 +1634,14 @@ export function apply(ctx) {
                   onChange: (e) => setProofLink(e.target.value),
                 }),
               ),
+              actionErr ? h("div", { className: "krh-err-row", style: { marginTop: "6px" } }, h("span", null, actionErr)) : null,
               h("div", { className: "krh-actions", style: { marginTop: "6px" } },
                 h("button", {
                   className: "krh-btn ok",
-                  disabled: uatFiles.some((f) => f.status === "uploading"),
+                  disabled: actionSubmitting || uatFiles.some((f) => f.status === "uploading"),
                   onClick: () => doUat(it, "approve", true),
                 }, t.approveProd),
-                h("button", { className: "krh-btn warn", onClick: () => setShowKick(!showKick) }, t.requestChanges),
+                h("button", { className: "krh-btn warn", disabled: actionSubmitting, onClick: () => setShowKick(!showKick) }, t.requestChanges),
               ),
               showKick ? h("div", { className: "krh-sec", style: { borderTop: "1px solid rgba(148,163,184,0.22)", paddingTop: "10px" } },
                 h("textarea", { className: "krh-input", rows: 3, placeholder: t.kickPlaceholder, value: kickReason, onChange: (e) => setKickReason(e.target.value) }),
@@ -1618,12 +1649,12 @@ export function apply(ctx) {
                 h("div", { className: "krh-actions" },
                   h("button", {
                     className: "krh-btn solid sm",
-                    disabled: uatFiles.some((f) => f.status === "uploading"),
+                    disabled: actionSubmitting || uatFiles.some((f) => f.status === "uploading"),
                     onClick: () => doUat(it, "request_changes", false),
                   }, t.confirmWith(assistant)),
                   restate ? h("button", {
                     className: "krh-btn warn sm",
-                    disabled: uatFiles.some((f) => f.status === "uploading"),
+                    disabled: actionSubmitting || uatFiles.some((f) => f.status === "uploading"),
                     onClick: () => doUat(it, "request_changes", true),
                   }, t.sendBackBacklog) : null,
                 ),
@@ -1633,8 +1664,9 @@ export function apply(ctx) {
             // 2. Needs You: Questions or Quote
             (colKey === "needs_you" && it.kind === "quote") ? h("div", { className: "krh-sec" },
               renderRichBox(it.quote_message || `€${Number(it.billing_eur || 0).toFixed(0)}`),
+              actionErr ? h("div", { className: "krh-err-row", style: { marginTop: "6px" } }, h("span", null, actionErr)) : null,
               h("div", { className: "krh-actions" },
-                h("button", { className: "krh-btn ok", onClick: () => doQuoteApprove(it) }, t.approveQuote(Number(it.billing_eur || 0).toFixed(0))),
+                h("button", { className: "krh-btn ok", disabled: actionSubmitting, onClick: () => doQuoteApprove(it) }, t.approveQuote(Number(it.billing_eur || 0).toFixed(0))),
               ),
             ) : null,
 
@@ -1645,9 +1677,10 @@ export function apply(ctx) {
               )),
               h("input", { className: "krh-input", placeholder: t.proofPlaceholder, value: proofLink, onChange: (e) => setProofLink(e.target.value) }),
               restate ? renderRichBox(restate) : null,
+              actionErr ? h("div", { className: "krh-err-row", style: { marginTop: "6px" } }, h("span", null, actionErr)) : null,
               h("div", { className: "krh-actions" },
-                h("button", { className: "krh-btn solid", onClick: () => doAnswer(it, false) }, t.confirmWith(assistant)),
-                restate ? h("button", { className: "krh-btn ok", onClick: () => doAnswer(it, true) }, t.submitUnblock) : null,
+                h("button", { className: "krh-btn solid", disabled: actionSubmitting, onClick: () => doAnswer(it, false) }, t.confirmWith(assistant)),
+                restate ? h("button", { className: "krh-btn ok", disabled: actionSubmitting, onClick: () => doAnswer(it, true) }, t.submitUnblock) : null,
               ),
             ) : null,
 
