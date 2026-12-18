@@ -4,7 +4,7 @@
 // Video + Screenshot Gallery, and interactive DE/EN UAT Checklists.
 
 const DEFAULT_BASE_URL = "https://hyperion-control-plane-cneo54h3jq-ew.a.run.app";
-const PLUGIN_VERSION = "2.3.1";
+const PLUGIN_VERSION = "2.3.2";
 const LATEST_MANIFEST_URL = "https://raw.githubusercontent.com/Cynthia427/kr-buzz-plugins/main/manifest.json";
 const STORAGE_KEY = "kr.hyperion.delivery.settings.v2";
 const THREAD_ROOTS_KEY = "kr.hyperion.delivery.roots.v1";
@@ -148,8 +148,8 @@ const I18N = {
     continueInChannel: "Im Channel fortsetzen ↗",
     attachFile: "📎 Datei anhängen",
     unknownClientErr: "Unbekannter Kunde – bitte Client-Slug prüfen (z. B. autopilot)",
-    addMedia: "📎 Bilder/Video hinzufügen",
-    dropMediaHint: "Bilder/Videos hierher ziehen, aus Zwischenablage einfügen (Strg/Cmd+V) oder Button klicken (PNG/JPG/WebP/GIF ≤ 10 MB, MP4/MOV/WebM ≤ 100 MB).",
+    addMedia: "📎 Bilder/Video/PDF hinzufügen",
+    dropMediaHint: "Bilder/Videos/PDFs hierher ziehen, aus Zwischenablage einfügen (Strg/Cmd+V) oder Button klicken (PNG/JPG/WebP/GIF/PDF ≤ 10 MB, MP4/MOV/WebM ≤ 20 MB).",
     mediaUploading: (pct) => `Wird hochgeladen… ${pct}%`,
     mediaUploaded: "Hochgeladen",
     clientAttachmentsHeader: "Kundenanhänge",
@@ -210,8 +210,8 @@ const I18N = {
     continueInChannel: "Continue in channel ↗",
     attachFile: "📎 Attach file",
     unknownClientErr: "Unknown client - check the client slug (e.g. autopilot)",
-    addMedia: "📎 Add images/video",
-    dropMediaHint: "Drag & drop images/videos here, paste screenshots (Ctrl/Cmd+V), or click the button (PNG/JPG/WebP/GIF ≤ 10 MB, MP4/MOV/WebM ≤ 100 MB).",
+    addMedia: "📎 Add images/video/PDF",
+    dropMediaHint: "Drag & drop images/videos/PDFs here, paste screenshots (Ctrl/Cmd+V), or click the button (PNG/JPG/WebP/GIF/PDF ≤ 10 MB, MP4/MOV/WebM ≤ 20 MB).",
     mediaUploading: (pct) => `Uploading… ${pct}%`,
     mediaUploaded: "Uploaded",
     clientAttachmentsHeader: "Client attachments",
@@ -223,12 +223,14 @@ const I18N = {
 
 export const UAT_ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 export const UAT_ALLOWED_VIDEO_TYPES = new Set(["video/mp4", "video/quicktime", "video/webm"]);
+export const UAT_ALLOWED_DOCUMENT_TYPES = new Set(["application/pdf"]);
 const UAT_ALLOWED_EXT_TO_MIME = {
   png: "image/png",
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
   webp: "image/webp",
   gif: "image/gif",
+  pdf: "application/pdf",
   mp4: "video/mp4",
   mov: "video/quicktime",
   webm: "video/webm",
@@ -237,7 +239,7 @@ const UAT_ALLOWED_EXT_TO_MIME = {
 export function validateUatMediaFile(file, opts = {}) {
   const isGerman = Boolean(opts.isGerman);
   const maxImgMb = Number(opts.maxImageMb || 10);
-  const maxVidMb = Number(opts.maxVideoMb || 100);
+  const maxVidMb = Number(opts.maxVideoMb || 20);
   if (!file) return { ok: false, kind: "", mime: "", error: isGerman ? "Keine Datei gewählt." : "No file selected." };
   const name = String(file.name || "");
   const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
@@ -248,11 +250,15 @@ export function validateUatMediaFile(file, opts = {}) {
       kind: "",
       mime: rawMime,
       error: isGerman
-        ? `Dateityp nicht erlaubt (${name || rawMime}). Nur PNG, JPG, WebP, GIF, MP4, MOV oder WebM.`
-        : `File type not allowed (${name || rawMime}). Allowed: PNG, JPG, WebP, GIF, MP4, MOV, or WebM.`,
+        ? `Dateityp nicht erlaubt (${name || rawMime}). Nur PNG, JPG, WebP, GIF, PDF, MP4, MOV oder WebM.`
+        : `File type not allowed (${name || rawMime}). Allowed: PNG, JPG, WebP, GIF, PDF, MP4, MOV, or WebM.`,
     };
   }
-  const resolvedMime = (UAT_ALLOWED_IMAGE_TYPES.has(rawMime) || UAT_ALLOWED_VIDEO_TYPES.has(rawMime))
+  const resolvedMime = (
+    UAT_ALLOWED_IMAGE_TYPES.has(rawMime)
+    || UAT_ALLOWED_VIDEO_TYPES.has(rawMime)
+    || UAT_ALLOWED_DOCUMENT_TYPES.has(rawMime)
+  )
     ? rawMime
     : (UAT_ALLOWED_EXT_TO_MIME[ext] || "");
   if (!resolvedMime) {
@@ -261,28 +267,30 @@ export function validateUatMediaFile(file, opts = {}) {
       kind: "",
       mime: rawMime,
       error: isGerman
-        ? `Dateityp nicht unterstützt (${name || rawMime || "unbekannt"}). Erlaubt: PNG, JPG, WebP, GIF, MP4, MOV, WebM.`
-        : `Unsupported file type (${name || rawMime || "unknown"}). Allowed: PNG, JPG, WebP, GIF, MP4, MOV, WebM.`,
+        ? `Dateityp nicht unterstützt (${name || rawMime || "unbekannt"}). Erlaubt: PNG, JPG, WebP, GIF, PDF, MP4, MOV, WebM.`
+        : `Unsupported file type (${name || rawMime || "unknown"}). Allowed: PNG, JPG, WebP, GIF, PDF, MP4, MOV, WebM.`,
     };
   }
   const isVideo = UAT_ALLOWED_VIDEO_TYPES.has(resolvedMime);
+  const isDocument = UAT_ALLOWED_DOCUMENT_TYPES.has(resolvedMime);
+  const kind = isVideo ? "video" : (isDocument ? "document" : "image");
   const maxMb = isVideo ? maxVidMb : maxImgMb;
   const maxBytes = maxMb * 1024 * 1024;
   const size = Number(file.size || 0);
   if (size <= 0) {
-    return { ok: false, kind: isVideo ? "video" : "image", mime: resolvedMime, error: isGerman ? "Datei ist leer." : "File is empty." };
+    return { ok: false, kind, mime: resolvedMime, error: isGerman ? "Datei ist leer." : "File is empty." };
   }
   if (size > maxBytes) {
     return {
       ok: false,
-      kind: isVideo ? "video" : "image",
+      kind,
       mime: resolvedMime,
       error: isGerman
         ? `${name || "Datei"} ist zu groß (${(size / (1024 * 1024)).toFixed(1)} MB; Limit ${maxMb} MB).`
         : `${name || "File"} is too large (${(size / (1024 * 1024)).toFixed(1)} MB; limit ${maxMb} MB).`,
     };
   }
-  return { ok: true, kind: isVideo ? "video" : "image", mime: resolvedMime, error: "" };
+  return { ok: true, kind, mime: resolvedMime, error: "" };
 }
 
 export function bytesToBase64(bytes) {
@@ -1291,38 +1299,6 @@ export function apply(ctx) {
       refresh(slug);
     }
 
-    async function putFileWithProgress(uploadUrl, uploadHeaders, file, onProgress) {
-      if (typeof XMLHttpRequest !== "undefined") {
-        return new Promise((resolve, reject) => {
-          const xhr = new XMLHttpRequest();
-          xhr.open("PUT", uploadUrl, true);
-          for (const [k, v] of Object.entries(uploadHeaders || {})) {
-            if (String(k).toLowerCase() !== "host" && String(k).toLowerCase() !== "content-length") {
-              xhr.setRequestHeader(k, String(v));
-            }
-          }
-          xhr.upload.onprogress = (ev) => {
-            if (ev.lengthComputable && ev.total > 0) {
-              onProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
-            }
-          };
-          xhr.onload = () => {
-            if (xhr.status >= 200 && xhr.status < 300) {
-              onProgress(100);
-              resolve();
-            } else {
-              reject(new Error(`Storage PUT failed (${xhr.status})`));
-            }
-          };
-          xhr.onerror = () => reject(new Error("Storage PUT network error"));
-          xhr.send(file);
-        });
-      }
-      const r = await fetch(uploadUrl, { method: "PUT", headers: uploadHeaders || {}, body: file });
-      if (!r.ok) throw new Error(`Storage PUT failed (${r.status})`);
-      onProgress(100);
-    }
-
     async function handleUatFilesSelected(item, fileList) {
       const files = Array.from(fileList || []).filter(Boolean);
       if (!files.length) return;
@@ -1337,9 +1313,10 @@ export function apply(ctx) {
         const previewUrl = (check.kind === "image" && typeof URL !== "undefined" && URL.createObjectURL)
           ? URL.createObjectURL(file)
           : "";
+        const resolvedName = file.name || (check.kind === "video" ? "video.mp4" : (check.kind === "document" ? "document.pdf" : "screenshot.png"));
         setUatFiles((prev) => [...prev, {
           id: entryId,
-          name: file.name || (check.kind === "video" ? "video.mp4" : "screenshot.png"),
+          name: resolvedName,
           kind: check.kind,
           size: file.size || 0,
           previewUrl,
@@ -1352,48 +1329,24 @@ export function apply(ctx) {
           setUatFiles((prev) => prev.map((f) => (f.id === entryId ? { ...f, ...patch } : f)));
         };
         try {
-          const headBuf = await file.slice(0, 64).arrayBuffer();
-          const headerB64 = bytesToBase64(new Uint8Array(headBuf));
-          // Hash at most 4 MiB (first 2 MiB + last 2 MiB + size) so 100 MiB videos are never loaded into RAM.
-          const CHUNK = 2 * 1024 * 1024;
-          let digestInput;
-          if ((file.size || 0) <= CHUNK * 2) {
-            digestInput = new Uint8Array(await file.arrayBuffer());
-          } else {
-            const first = new Uint8Array(await file.slice(0, CHUNK).arrayBuffer());
-            const last = new Uint8Array(await file.slice(file.size - CHUNK, file.size).arrayBuffer());
-            const sizeBytes = new TextEncoder().encode(`:${file.size}`);
-            digestInput = new Uint8Array(first.length + last.length + sizeBytes.length);
-            digestInput.set(first, 0);
-            digestInput.set(last, first.length);
-            digestInput.set(sizeBytes, first.length + last.length);
-          }
-          const hashBuf = await crypto.subtle.digest("SHA-256", digestInput);
+          // Proxy through Hyperion control plane via host.request (avoids CORS preflight failure on Linear's GCS bucket).
+          patchEntry({ progress: 20 });
+          const fullBytes = new Uint8Array(await file.arrayBuffer());
+          const hashBuf = await crypto.subtle.digest("SHA-256", fullBytes);
           const clientDigest = toHex(new Uint8Array(hashBuf));
-
-          const { data: initData } = await api.call(
-            `/v1/portal/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(item.linear_id)}/upload-url`,
-            "POST",
-            {
-              filename: file.name || (check.kind === "video" ? "video.mp4" : "screenshot.png"),
-              content_type: check.mime,
-              size_bytes: file.size,
-              header_b64: headerB64,
-            },
-          );
-          await putFileWithProgress(initData.upload_url, initData.upload_headers, file, (pct) => patchEntry({ progress: pct }));
+          const dataB64 = bytesToBase64(fullBytes);
+          patchEntry({ progress: 55 });
           const { data: doneData } = await api.call(
-            `/v1/portal/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(item.linear_id)}/upload-complete`,
+            `/v1/portal/${encodeURIComponent(slug)}/tickets/${encodeURIComponent(item.linear_id)}/upload-file`,
             "POST",
             {
-              asset_url: initData.asset_url,
-              content_type: initData.content_type || check.mime,
-              size_bytes: file.size,
+              filename: resolvedName,
+              content_type: check.mime,
+              data_b64: dataB64,
               client_digest: clientDigest,
-              filename: file.name || "",
             },
           );
-          patchEntry({ status: "done", progress: 100, assetUrl: doneData.asset_url || initData.asset_url });
+          patchEntry({ status: "done", progress: 100, assetUrl: doneData.asset_url });
         } catch (e) {
           const msg = String(e && e.message ? e.message : e);
           patchEntry({ status: "error", error: msg });
@@ -1505,11 +1458,16 @@ export function apply(ctx) {
                   ...it.client_attachments.map((att, idx) => {
                     const resolved = resolveMediaUrl(att.url, settings.baseUrl);
                     const isVid = String(att.content_type || "").startsWith("video/");
-                    return isVid
-                      ? h("a", { key: idx, href: resolved, target: "_blank", className: "krh-btn sm", style: { textDecoration: "none" } }, `🎬 ${att.filename || "Video"}`)
-                      : h("a", { key: idx, href: resolved, target: "_blank" },
-                          h("img", { src: resolved, alt: att.filename || "attachment", className: "krh-thumb" }),
-                        );
+                    const isPdf = String(att.content_type || "").toLowerCase() === "application/pdf" || /\.pdf$/i.test(String(att.filename || ""));
+                    if (isVid) {
+                      return h("a", { key: idx, href: resolved, target: "_blank", rel: "noopener noreferrer", className: "krh-btn sm", style: { textDecoration: "none" } }, `🎬 ${att.filename || "Video"}`);
+                    }
+                    if (isPdf) {
+                      return h("a", { key: idx, href: resolved, target: "_blank", rel: "noopener noreferrer", className: "krh-btn sm", style: { textDecoration: "none" } }, `📄 ${att.filename || "PDF"}`);
+                    }
+                    return h("a", { key: idx, href: resolved, target: "_blank", rel: "noopener noreferrer" },
+                      h("img", { src: resolved, alt: att.filename || "attachment", className: "krh-thumb" }),
+                    );
                   }),
                 ),
               ) : null,
@@ -1562,7 +1520,7 @@ export function apply(ctx) {
                   ref: uatFileInputRef,
                   type: "file",
                   multiple: true,
-                  accept: "image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/webm",
+                  accept: "image/png,image/jpeg,image/webp,image/gif,application/pdf,.pdf,video/mp4,video/quicktime,video/webm",
                   style: { display: "none" },
                   onChange: (e) => { if (e.target.files && e.target.files.length) handleUatFilesSelected(it, e.target.files); },
                 }),
@@ -1591,7 +1549,7 @@ export function apply(ctx) {
                   },
                     f.previewUrl
                       ? h("img", { src: f.previewUrl, alt: f.name, style: { width: "32px", height: "32px", objectFit: "cover", borderRadius: "4px" } })
-                      : h("span", null, f.kind === "video" ? "🎬" : "🖼"),
+                      : h("span", null, f.kind === "video" ? "🎬" : (f.kind === "document" ? "📄" : "🖼")),
                     h("div", { style: { minWidth: 0, flex: 1 } },
                       h("div", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, f.name),
                       h("div", { style: { fontSize: "10.5px", opacity: 0.7 } },
