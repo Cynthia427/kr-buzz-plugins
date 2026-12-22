@@ -4,8 +4,8 @@
 // Video + Screenshot Gallery, and interactive DE/EN UAT Checklists.
 
 const DEFAULT_BASE_URL = "https://hyperion-control-plane-cneo54h3jq-ew.a.run.app";
-const PLUGIN_VERSION = "2.3.4";
-const LATEST_MANIFEST_URL = "https://raw.githubusercontent.com/Cynthia427/kr-buzz-plugins/main/manifest.json";
+const PLUGIN_VERSION = "2.4.0";
+const LATEST_PLUGIN_URL = "https://raw.githubusercontent.com/Cynthia427/kr-buzz-plugins/main/plugin.js";
 const STORAGE_KEY = "kr.hyperion.delivery.settings.v2";
 const THREAD_ROOTS_KEY = "kr.hyperion.delivery.roots.v1";
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
@@ -104,7 +104,7 @@ const I18N = {
     colNeeds: "Braucht dich",
     colProg: "In Arbeit",
     colRev: "Bereit zum Testen",
-    colLive: "Live",
+    colLive: "Freigegeben & live",
     questionsBadge: "❓ Fragen",
     reviewQuote: "Angebot prüfen",
     answerQuestions: "Fragen beantworten",
@@ -114,7 +114,7 @@ const I18N = {
     stagingBadge: "🧪 Staging",
     reviewAndTest: "Prüfen & Testen",
     liveLabel: "Live",
-    approvedProd: "Freigegeben für Prod",
+    approvedProd: "Freigegeben · noch nicht live",
     close: "Schließen",
     openStaging: "Staging öffnen ↗",
     checklistHeader: "Test-Checkliste",
@@ -127,7 +127,7 @@ const I18N = {
     kickPlaceholder: "Was funktioniert bei diesem Ticket noch nicht?",
     proofPlaceholder: "Optionaler Nachweis-Link (Screenshot-/Video-URL)",
     confirmWith: (a) => `Mit ${a} abgleichen`,
-    sendBackBacklog: "Ja, zurück ins Backlog",
+    sendBackBacklog: "Ja, zur Überarbeitung senden",
     submitUnblock: "Ja, senden & freigeben",
     approveQuote: (eur) => `€${eur} freigeben & starten`,
     emptyCol: "Aktuell keine Einträge.",
@@ -166,7 +166,7 @@ const I18N = {
     colNeeds: "Needs You",
     colProg: "In Progress",
     colRev: "Ready for Review",
-    colLive: "Live",
+    colLive: "Approved & live",
     questionsBadge: "❓ Questions",
     reviewQuote: "Review Quote",
     answerQuestions: "Answer Questions",
@@ -176,7 +176,7 @@ const I18N = {
     stagingBadge: "🧪 Staging",
     reviewAndTest: "Review & Test",
     liveLabel: "Live",
-    approvedProd: "Approved for Prod",
+    approvedProd: "Approved · awaiting release",
     close: "Close",
     openStaging: "Open Staging ↗",
     checklistHeader: "Test Checklist",
@@ -189,7 +189,7 @@ const I18N = {
     kickPlaceholder: "What still needs to be fixed on this ticket?",
     proofPlaceholder: "Optional proof link (screenshot/video URL)",
     confirmWith: (a) => `Confirm with ${a}`,
-    sendBackBacklog: "Yes, Send Back to Backlog",
+    sendBackBacklog: "Yes, send for rework",
     submitUnblock: "Yes, Submit & Unblock",
     approveQuote: (eur) => `Approve €${eur} & Start Work`,
     emptyCol: "Nothing here right now.",
@@ -371,6 +371,40 @@ function loadSettings() {
 
 export function normalizeClientSlug(raw) {
   return String(raw || "").trim().toLowerCase();
+}
+
+export function formatReviewError(err, de) {
+  // The server detail can include private project data. Only translate known reasons.
+  const reason = err && err.detail || "";
+  if (reason === "Evidence link unavailable") {
+    return de ? "Dieser Link konnte nicht übernommen werden. Bitte lade die Datei hier hoch oder verwende einen zugänglichen HTTPS-Link."
+      : "We couldn’t save that link. Upload the file here or use an accessible HTTPS link.";
+  }
+  if (err && err.status === 409) {
+    if (reason === "Staging checks not confirmed") {
+      return de ? "Die aktuelle Testversion ist noch nicht bestätigt. Bitte versuche es später erneut. Deine Eingaben bleiben hier erhalten."
+        : "The latest staging checks haven’t passed yet. Try again later. Your entries are still here.";
+    }
+    if (/original change on staging|no MR recorded|not merged into/i.test(reason)) {
+      return de ? "Wir konnten diese Änderung auf Staging noch nicht bestätigen. Bitte schick uns die Ticketnummer im Chat. Deine Eingaben bleiben hier erhalten."
+        : "We couldn’t verify this change on staging. Please send us the ticket number in chat. Your entries are still here.";
+    }
+    if (/on hold/i.test(reason)) {
+      return de ? "Die Freigabe ist pausiert. Bitte frag uns im Chat nach diesem Ticket."
+        : "Approval is on hold. Please ask us about this ticket in chat.";
+    }
+    if (/being saved/i.test(reason)) {
+      return de ? "Eine Rückmeldung wird gerade gespeichert. Bitte warte kurz und aktualisiere das Board."
+        : "Another review is being saved. Wait a moment and refresh the board.";
+    }
+    return de ? "Der Status hat sich geändert. Aktualisiere das Board und prüfe das Ticket erneut."
+      : "This ticket has changed. Refresh the board and check its status before trying again.";
+  }
+  if (err && [401, 403].includes(err.status)) {
+    return de ? "Bitte melde dich erneut bei Buzz an." : "Please sign in to Buzz again.";
+  }
+  return de ? "Wir konnten die Rückmeldung nicht bestätigen. Deine Eingaben sind noch hier. Bitte prüfe den Status und versuche es erneut."
+    : "We couldn’t confirm your review. Your entries are still here. Check the status and try again.";
 }
 
 export function formatPortalError(err, isGerman) {
@@ -622,6 +656,34 @@ export function dispatchLiveMention({
   return { ok: true, sent, effectiveAgentPk };
 }
 
+export async function readRecording(host, url) {
+  // A complete film can exceed Buzz's single-response limit. The portal forwards HTTP ranges.
+  const chunks = [];
+  let offset = 0;
+  let total = 0;
+  let type = "video/webm";
+  do {
+    const end = offset + 7999999;
+    const resp = await host.requestBytes({
+      url, headers: { Range: `bytes=${offset}-${end}` }, maxBytes: 16000000, timeoutMs: 30000,
+    });
+    const headers = resp.headers || {};
+    type = headers["content-type"] || headers["Content-Type"] || type;
+    const part = new Uint8Array(resp.body);
+    if (!offset && resp.status === 200 && part.length) return new Blob([part], { type });
+    const match = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(headers["content-range"] || headers["Content-Range"] || "");
+    if (resp.status !== 206 || !match || +match[1] !== offset || !part.length ||
+        +match[2] !== offset + part.length - 1 || +match[2] > end || +match[2] >= +match[3] ||
+        (total && total !== +match[3]) || +match[3] > 100 * 1024 * 1024 || chunks.length >= 32) {
+      throw new Error("Recording unavailable or incomplete");
+    }
+    total = +match[3];
+    offset += part.length;
+    chunks.push(part);
+  } while (offset < total);
+  return new Blob(chunks, { type });
+}
+
 export function createAuthApi(host, relay) {
   let sessionTok = null; // { value, until, clients, is_admin }
   let pendingSignIn = null;
@@ -777,10 +839,14 @@ export function createAuthApi(host, relay) {
     if (r.status === 401) {
       sessionTok = null;
       const hint = lastSignInErr ? ` (Buzz auto-sign-in: ${lastSignInErr})` : "";
-      throw new Error(`Sign in with a registered Buzz identity, or paste your Client Portal Key in Settings → Plugins → Delivery Hub.${hint}`);
+      throw Object.assign(new Error(`Sign in with a registered Buzz identity, or paste your Client Portal Key in Settings → Plugins → Delivery Hub.${hint}`), { status: 401 });
     }
     if (r.status < 200 || r.status >= 300) {
-      throw new Error(`Hyperion API ${r.status}`);
+      let detail = "";
+      try { detail = JSON.parse(r.text).detail; } catch { /* non-JSON upstream */ }
+      throw Object.assign(new Error(`Hyperion API ${r.status}`), {
+        status: r.status, detail: typeof detail === "string" ? detail : "",
+      });
     }
     return { data: JSON.parse(r.text || "{}"), meta };
   }
@@ -968,6 +1034,8 @@ export function apply(ctx) {
   };
 
   function BlobVideo({ src, autoPlay, style }) {
+    // Renewed signatures for an unchanged recording must not interrupt playback.
+    const asset = src.includes("/media?url=") ? src.split("&exp=")[0] : src;
     const [blobUrl, setBlobUrl] = React.useState("");
     const [vErr, setVErr] = React.useState("");
     React.useEffect(() => {
@@ -977,21 +1045,16 @@ export function apply(ctx) {
       setVErr("");
       (async () => {
         try {
-          let bytes;
-          let ctype = "video/mp4";
+          let recording;
           if (ctx.host && typeof ctx.host.requestBytes === "function") {
-            const resp = await ctx.host.requestBytes({ url: src, maxBytes: 16000000, timeoutMs: 30000 });
-            if (resp.status < 200 || resp.status >= 300) throw new Error(`HTTP ${resp.status}`);
-            bytes = resp.body;
-            const hMap = resp.headers || {};
-            ctype = hMap["content-type"] || hMap["Content-Type"] || "video/mp4";
+            recording = await readRecording(ctx.host, src);
           } else {
             const resp = await fetch(src);
             if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-            ctype = resp.headers.get("content-type") || "video/mp4";
-            bytes = new Uint8Array(await resp.arrayBuffer());
+            recording = await resp.blob();
           }
-          created = URL.createObjectURL(new Blob([bytes], { type: ctype }));
+          if (!alive) return;
+          created = URL.createObjectURL(recording);
           if (alive) setBlobUrl(created);
         } catch (e) {
           if (alive) setVErr(String(e && e.message ? e.message : e));
@@ -1001,7 +1064,7 @@ export function apply(ctx) {
         alive = false;
         if (created) { try { URL.revokeObjectURL(created); } catch { /* ignore */ } }
       };
-    }, [src]);
+    }, [asset]);
 
     if (vErr) {
       return h("div", { style: { padding: "12px", textAlign: "center" } },
@@ -1051,11 +1114,12 @@ export function apply(ctx) {
       let alive = true;
       (async () => {
         try {
-          const r = await fetch(LATEST_MANIFEST_URL, { cache: "no-store" });
+          const r = await fetch(LATEST_PLUGIN_URL, { cache: "no-store" });
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          const data = await r.json();
-          const v = String((data && data.version) || "").trim();
-          if (alive) setLatestVersion(v ? { state: "ok", version: v, error: "" } : { state: "error", version: "", error: "mirror manifest missing version" });
+          // Buzz rejects a version field in manifest.json. Read the mirror as text only.
+          const version = /^const PLUGIN_VERSION = "(\d+\.\d+\.\d+)";/m.exec(await r.text());
+          const v = version && version[1];
+          if (alive) setLatestVersion(v ? { state: "ok", version: v, error: "" } : { state: "error", version: "", error: "mirror version unavailable" });
         } catch (e) {
           if (alive) setLatestVersion({ state: "error", version: "", error: String(e && e.message ? e.message : e) });
         }
@@ -1073,32 +1137,56 @@ export function apply(ctx) {
       }
     }, []);
 
-    const refresh = React.useCallback(async (slugOverride) => {
+    const refreshId = React.useRef(0);
+    const refresh = React.useCallback(async (slugOverride, ticketId = "") => {
+      const current = ++refreshId.current;
       setLoading(true);
       setErr("");
       try {
         let targetSlug = slugOverride || activeSlug || loadSettings().clientSlug;
         if (!targetSlug) {
           targetSlug = await api.resolveInitialSlug();
+          if (current !== refreshId.current) return;
           if (targetSlug) setActiveSlug(targetSlug);
         }
         if (!targetSlug) {
           throw new Error("Sign in with a registered Buzz identity or set your client slug in Settings → Delivery Hub.");
         }
-        const { data, meta } = await api.call(`/v1/portal/${encodeURIComponent(targetSlug)}/board`);
+        const query = ticketId ? "?recordings_for=" + encodeURIComponent(ticketId) : "";
+        const { data, meta } = await api.call(`/v1/portal/${encodeURIComponent(targetSlug)}/board${query}`);
+        if (current !== refreshId.current || data.client !== targetSlug) return;
         setBoard(data);
+        setSelected((prev) => {
+          if (!prev || prev.client !== targetSlug) return null;
+          const item = (data.columns[prev.colKey] || []).find((card) => card.linear_id === prev.item.linear_id);
+          return item ? { ...prev, item } : null;
+        });
         if (meta && Array.isArray(meta.clients) && meta.clients.length) {
           setAllowedClients(meta.clients);
         }
       } catch (e) {
         const isDe = (typeof navigator !== "undefined" && String(navigator.language || "").toLowerCase().startsWith("de"));
-        setErr(formatPortalError(e, isDe));
+        if (current === refreshId.current) setErr(formatPortalError(e, isDe));
       } finally {
-        setLoading(false);
+        if (current === refreshId.current) setLoading(false);
       }
     }, [activeSlug]);
 
     React.useEffect(() => { refresh(activeSlug); }, [activeSlug, refresh]);
+
+    const selectedId = selected?.item.linear_id || "";
+    const hasVideo = Boolean(selected?.item.proof?.video_url);
+    React.useEffect(() => {
+      if (hasVideo) setMediaTab("video");
+    }, [selectedId, hasVideo]);
+    React.useEffect(() => {
+      const update = () => refresh(activeSlug, selectedId);
+      window.addEventListener("focus", update);
+      const timer = setInterval(() => {
+        if (!document.hidden) update();
+      }, 60000);
+      return () => { window.removeEventListener("focus", update); clearInterval(timer); };
+    }, [activeSlug, selectedId, refresh]);
 
     React.useEffect(() => {
       if (!selected || !selected.item || !selected.item.linear_id) return () => {};
@@ -1191,7 +1279,8 @@ export function apply(ctx) {
       setRestate("");
       setChatOpen(false);
       setChatDraft("");
-      setSelected({ colKey, item });
+      setSelected({ colKey, item, client: slug });
+      if (colKey === "ready_for_review" || colKey === "live") refresh(slug, item.linear_id);
     };
 
     function appendThread(ticketId, msg) {
@@ -1372,6 +1461,7 @@ export function apply(ctx) {
           ? URL.createObjectURL(file)
           : "";
         const resolvedName = file.name || (check.kind === "video" ? "video.mp4" : (check.kind === "document" ? "document.pdf" : "screenshot.png"));
+        setRestate("");
         setUatFiles((prev) => [...prev, {
           id: entryId,
           name: resolvedName,
@@ -1408,6 +1498,7 @@ export function apply(ctx) {
     }
 
     function removeUatFile(entryId) {
+      setRestate("");
       setUatFiles((prev) => prev.filter((f) => f.id !== entryId));
     }
 
@@ -1423,11 +1514,17 @@ export function apply(ctx) {
           proof_urls: allProofUrls,
           confirm,
         });
-        if (verdict === "request_changes" && !confirm) { setRestate(data.confirmation_text || ""); return; }
+        if (verdict === "request_changes" && !confirm) {
+          if (data.status !== "confirm_required" || !data.confirmation_text) throw new Error("Missing confirmation");
+          setRestate(data.confirmation_text);
+          return;
+        }
+        const expected = verdict === "approve" ? ["approved_for_prod"] : ["changes_requested", "escalated_to_cynthia"];
+        if (!expected.includes(data.status) || data.linear_id !== item.linear_id) throw new Error("Review unconfirmed");
         closeDrawer();
         refresh(slug);
       } catch (e) {
-        setActionErr(String(e && e.message ? e.message : e));
+        setActionErr(formatReviewError(e, isGerman));
       } finally {
         setActionSubmitting(false);
       }
@@ -1450,7 +1547,13 @@ export function apply(ctx) {
       if (!selected) return null;
       const { colKey, item: it } = selected;
       const proof = it.proof || {};
-      const vidUrl = resolveMediaUrl(proof.video_url, settings.baseUrl);
+      const clips = [
+        ["before", proof.before_url, isGerman ? "Vorher" : "Before"],
+        ["video", proof.video_url, proof.before_url ? (isGerman ? "Nachher" : "After") : t.videoTab],
+        ["staging", proof.staging_url, "Staging"],
+      ].filter(([, url]) => Boolean(url));
+      const activeClip = clips.find(([tab]) => tab === mediaTab) || clips.find(([tab]) => tab === "video") || clips[0];
+      const vidUrl = resolveMediaUrl(activeClip?.[1], settings.baseUrl);
       const shots = (Array.isArray(proof.screenshots) && proof.screenshots.length
         ? proof.screenshots
         : (proof.screenshot_url ? [proof.screenshot_url] : [])
@@ -1474,15 +1577,18 @@ export function apply(ctx) {
             h("div", { style: { fontSize: "15px", fontWeight: 600, lineHeight: 1.4 } }, it.title),
 
             // 1. Visual Proof & Interactive UAT Checklist (for Ready for Review)
-            colKey === "ready_for_review" ? h("div", { className: "krh-sec" },
-              (vidUrl && shots.length) ? h("div", { className: "krh-actions" },
-                h("button", { className: `krh-btn sm ${mediaTab === "video" ? "solid" : ""}`, onClick: () => setMediaTab("video") }, t.videoTab),
-                h("button", { className: `krh-btn sm ${mediaTab === "shots" ? "solid" : ""}`, onClick: () => setMediaTab("shots") }, t.shotsTab(shots.length)),
+            (colKey === "ready_for_review" || (colKey === "live" && (vidUrl || shots.length))) ? h("div", { className: "krh-sec" },
+              (clips.length > 1 || (vidUrl && shots.length)) ? h("div", { className: "krh-actions" },
+                ...clips.map(([tab, , label]) => h("button", {
+                  key: tab, className: `krh-btn sm ${mediaTab !== "shots" && activeClip[0] === tab ? "solid" : ""}`,
+                  onClick: () => setMediaTab(tab),
+                }, label)),
+                shots.length ? h("button", { className: `krh-btn sm ${mediaTab === "shots" ? "solid" : ""}`, onClick: () => setMediaTab("shots") }, t.shotsTab(shots.length)) : null,
               ) : null,
               h("div", { className: "krh-media" },
-                (mediaTab === "video" && vidUrl)
+                ((mediaTab !== "shots" || !shots.length) && vidUrl)
                   ? h(React.Fragment, null,
-                      h(BlobVideo, { key: vidUrl, src: vidUrl, autoPlay: false, style: { width: "100%", maxHeight: "300px", background: "#000" } }),
+                      h(BlobVideo, { key: it.linear_id, src: vidUrl, autoPlay: false, style: { width: "100%", maxHeight: "300px", background: "#000" } }),
                       h("button", {
                         className: "krh-expand-btn",
                         onClick: () => setLightbox({ kind: "video", videoUrl: vidUrl, shots, idx: activeShot, title: `${it.linear_id} — ${it.title}` }),
@@ -1511,6 +1617,8 @@ export function apply(ctx) {
                   onClick: () => setActiveShot(idx),
                 })),
               ) : null,
+            ) : null,
+            colKey === "ready_for_review" ? h("div", { className: "krh-sec" },
               (Array.isArray(it.client_attachments) && it.client_attachments.length) ? h("div", { className: "krh-sec", style: { marginTop: "6px" } },
                 h("div", { className: "krh-sec-h" }, h("span", null, t.clientAttachmentsHeader)),
                 h("div", { style: { display: "flex", flexWrap: "wrap", gap: "8px" } },
@@ -1631,30 +1739,30 @@ export function apply(ctx) {
                   style: { marginTop: "6px" },
                   placeholder: t.proofPlaceholder,
                   value: proofLink,
-                  onChange: (e) => setProofLink(e.target.value),
+                  onChange: (e) => { setRestate(""); setProofLink(e.target.value); },
                 }),
               ),
               actionErr ? h("div", { className: "krh-err-row", style: { marginTop: "6px" } }, h("span", null, actionErr)) : null,
               h("div", { className: "krh-actions", style: { marginTop: "6px" } },
                 h("button", {
                   className: "krh-btn ok",
-                  disabled: actionSubmitting || uatFiles.some((f) => f.status === "uploading"),
+                  disabled: actionSubmitting || uatFiles.some((f) => f.status !== "done"),
                   onClick: () => doUat(it, "approve", true),
                 }, t.approveProd),
                 h("button", { className: "krh-btn warn", disabled: actionSubmitting, onClick: () => setShowKick(!showKick) }, t.requestChanges),
               ),
               showKick ? h("div", { className: "krh-sec", style: { borderTop: "1px solid rgba(148,163,184,0.22)", paddingTop: "10px" } },
-                h("textarea", { className: "krh-input", rows: 3, placeholder: t.kickPlaceholder, value: kickReason, onChange: (e) => setKickReason(e.target.value) }),
+                h("textarea", { className: "krh-input", rows: 3, placeholder: t.kickPlaceholder, value: kickReason, onChange: (e) => { setRestate(""); setKickReason(e.target.value); } }),
                 restate ? renderRichBox(restate) : null,
                 h("div", { className: "krh-actions" },
                   h("button", {
                     className: "krh-btn solid sm",
-                    disabled: actionSubmitting || uatFiles.some((f) => f.status === "uploading"),
+                    disabled: actionSubmitting || uatFiles.some((f) => f.status !== "done"),
                     onClick: () => doUat(it, "request_changes", false),
                   }, t.confirmWith(assistant)),
                   restate ? h("button", {
                     className: "krh-btn warn sm",
-                    disabled: actionSubmitting || uatFiles.some((f) => f.status === "uploading"),
+                    disabled: actionSubmitting || uatFiles.some((f) => f.status !== "done"),
                     onClick: () => doUat(it, "request_changes", true),
                   }, t.sendBackBacklog) : null,
                 ),
@@ -1794,7 +1902,7 @@ export function apply(ctx) {
           allowedClients.length > 1 ? h("select", {
             className: "krh-select",
             value: activeSlug,
-            onChange: (e) => setActiveSlug(e.target.value),
+            onChange: (e) => { ++refreshId.current; closeDrawer(); setLightbox(null); setBoard(null); setActiveSlug(e.target.value); },
           }, ...allowedClients.map((c) => h("option", { key: c.slug, value: c.slug }, c.display_name))) : null,
           h("span", { className: "krh-pill" }, `${t.assistant}: ${assistant}`),
           h("span", { className: "krh-health", title: healthChecks.map((c) => c.tip).join(" · ") },
