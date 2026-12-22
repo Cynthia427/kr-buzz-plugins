@@ -4,7 +4,7 @@
 // Video + Screenshot Gallery, and interactive DE/EN UAT Checklists.
 
 const DEFAULT_BASE_URL = "https://hyperion-control-plane-cneo54h3jq-ew.a.run.app";
-const PLUGIN_VERSION = "2.5.0";
+const PLUGIN_VERSION = "2.5.1";
 const LATEST_PLUGIN_URL = "https://raw.githubusercontent.com/Cynthia427/kr-buzz-plugins/main/plugin.js";
 const STORAGE_KEY = "kr.hyperion.delivery.settings.v2";
 const THREAD_ROOTS_KEY = "kr.hyperion.delivery.roots.v1";
@@ -690,24 +690,43 @@ export async function readRecording(host, url) {
 }
 
 const KR_SLOT = "kr-board";
-const KR_PROJECTS = ["leadtunnel", "autopilot", "vivavolt"];
-
 export function adminBoards(meta) {
   if (meta?.is_admin !== true || !Array.isArray(meta.clients)) return [];
-  return KR_PROJECTS.map(slug => meta.clients.find(c => c?.slug === slug && c.display_name)).filter(Boolean);
+  return meta.clients.filter((c, i, all) => c?.slug && c.display_name &&
+    all.findIndex(x => x?.slug === c.slug) === i);
 }
 
 function viewerScope(relay) {
   const snap = relay?.snapshot?.();
-  return JSON.stringify([snap?.status, snap?.viewer, snap?.origin, snap?.generation]);
+  return JSON.stringify([snap?.status, snap?.viewer, snap?.origin, snap?.communityId, snap?.generation]);
+}
+
+export function clientForCommunity(relay, boards) {
+  try {
+    const snap = relay.snapshot();
+    const host = new URL(snap.origin).hostname;
+    const matches = boards.filter(board => {
+      const known = board.delivery_communities;
+      if (!known || !Object.keys(known).length) return host === board.community_host?.toLowerCase();
+      return Object.hasOwn(known, host) && Boolean(known[host]) &&
+        (!snap.communityId || snap.communityId === known[host]);
+    });
+    return matches.length === 1 ? matches[0] : null;
+  } catch { return null; }
+}
+
+function choiceKey(relay) {
+  const { viewer, origin, communityId } = relay.snapshot();
+  if (!viewer || !origin) throw accessError();
+  return "kr.hyperion.delivery.board.v3:" + JSON.stringify([viewer, origin, communityId]);
+}
+
+export function rememberBoard(relay, slug) {
+  try { window.localStorage.setItem(choiceKey(relay), slug); } catch { /* Optional preference */ }
 }
 
 export function boardChatAllowed(relay, boards, slug) {
-  if (!boards.length) return true;
-  try {
-    const target = boards.find(c => c.slug === slug)?.community_host;
-    return Boolean(target && new URL(relay.snapshot().origin).hostname === target.toLowerCase());
-  } catch { return false; }
+  return Boolean(slug && clientForCommunity(relay, boards)?.slug === slug);
 }
 
 function accessError() {
@@ -756,7 +775,8 @@ export function createAuthApi(host, relay) {
       return { error: `Buzz outbox does not support kind ${SIGNIN_KIND} signing` };
     }
 
-    const nonce = toHex(crypto.getRandomValues(new Uint8Array(16)));
+    const verifier = toHex(crypto.getRandomValues(new Uint8Array(32)));
+    const nonce = toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
     const created = Math.floor(Date.now() / 1000);
     const url = `${baseUrl}/v1/portal/session`;
 
@@ -825,7 +845,7 @@ export function createAuthApi(host, relay) {
       if (obsView && typeof obsView.dispose === "function") { try { obsView.dispose(); } catch { /* ignore */ } }
     }
 
-    const r = await rawHttp(url, "POST", { "content-type": "application/json" }, JSON.stringify({ event: ev }));
+    const r = await rawHttp(url, "POST", { "content-type": "application/json" }, JSON.stringify({ event: ev, verifier }));
     if (r.status !== 200) return { error: `portal/session HTTP ${r.status}: ${r.text.slice(0, 120)}` };
     const body = JSON.parse(r.text || "{}");
     if (!body || typeof body.token !== "string") return { error: "portal/session returned no token" };
@@ -833,7 +853,7 @@ export function createAuthApi(host, relay) {
       value: body.token,
       until: Date.now() + Math.max(30, (body.expiresIn || 600) - 30) * 1000,
       clients: body.clients || [],
-      is_admin: body.is_admin === true,
+      is_admin: false,
     };
   }
 
@@ -1070,10 +1090,13 @@ export function createAuthApi(host, relay) {
     const { meta } = await ensureToken(baseUrl, portalToken);
     const clients = meta?.is_admin ? adminBoards(meta) : meta?.clients;
     if (!clients?.length) return clientSlug;
-    if (clients.some(c => c.slug === clientSlug)) return clientSlug;
-    let host = "";
-    try { host = new URL(relay.snapshot().origin).hostname; } catch { /* No active community */ }
-    return (clients.find(c => host && c.community_host === host) || clients[0]).slug;
+    if (meta.is_admin) {
+      let saved;
+      try { saved = window.localStorage.getItem(choiceKey(relay)); } catch { /* Optional preference */ }
+      if (clients.some(c => c.slug === saved)) return saved;
+    }
+    const match = clientForCommunity(relay, clients);
+    return match?.slug || clients.find(c => c.slug === clientSlug)?.slug || clients[0].slug;
   }
 
   return {
@@ -1297,7 +1320,8 @@ export function apply(ctx) {
 
     const settings = loadSettings();
     const slug = (board && board.client) || activeSlug;
-    const chatEnabled = boardChatAllowed(ctx.relay, allowedClients, slug);
+    const chatBoards = allowedClients.length ? allowedClients : (board ? [{ slug: board.client, delivery_communities: board.delivery_communities }] : []);
+    const chatEnabled = boardChatAllowed(ctx.relay, chatBoards, slug);
     const channelSetting = slug === settings.clientSlug ? settings.channelId : "";
 
     React.useEffect(() => {
@@ -1454,13 +1478,13 @@ export function apply(ctx) {
     }
 
     function sendLiveMention(item, text, isSummarize, opts = {}) {
-      if (!mounted.current || !boardChatAllowed(ctx.relay, allowedClients, slug)) return false;
+      if (!mounted.current || !boardChatAllowed(ctx.relay, chatBoards, slug)) return false;
       const retryReq = () => sendLiveMention(item, text, isSummarize, opts);
       if (activeWatchersRef.current[item.linear_id]) {
         try { activeWatchersRef.current[item.linear_id](); } catch { /* ignore */ }
         delete activeWatchersRef.current[item.linear_id];
       }
-      const langName = isGerman ? "German (with a brief English translation)" : "English";
+      const langName = isGerman ? "German" : "English";
       const prompt = isSummarize
         ? `@${assistant} summarize ${item.linear_id} (${item.title}). Please answer in ${langName}.`
         : `@${assistant} ${text} (${item.linear_id}). Please answer in ${langName}.`;
@@ -2018,7 +2042,7 @@ export function apply(ctx) {
               ...allowedClients.map(c => h("button", {
                 key: c.slug, type: "button", "aria-pressed": activeSlug === c.slug,
                 disabled: actionSubmitting || chatUploading || uatFiles.some(file => file.status === "uploading"),
-                onClick: () => { if (c.slug !== activeSlug) changeBoard(c.slug); },
+                onClick: () => { rememberBoard(ctx.relay, c.slug); if (c.slug !== activeSlug) changeBoard(c.slug); },
               }, c.slug === "vivavolt" ? "VivaVolt" : c.display_name)))
             : h("h1", null, (board && board.display_name) || "Delivery Hub"),
           h("span", { className: "krh-pill" }, `${t.assistant}: ${assistant}`),

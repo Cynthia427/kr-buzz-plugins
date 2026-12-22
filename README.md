@@ -13,6 +13,8 @@ Install or update Delivery Hub in Buzz Desktop from [the plugin repository](http
 2. Copy the key once. In Buzz, open **Settings → Plugins → Delivery Hub** and save it under **KR board access**. Keep your existing client settings.
 3. Reopen Delivery Hub. Choose **LeadTunnel**, **Autopilot** or **VivaVolt** at the top. Switching boards clears the previous ticket and search. Use the matching Buzz community for chat.
 
+Delivery Hub 2.5.1 opens the board for the current community and remembers an admin’s explicit choice separately for each community and viewer. Chat stays in the project’s own community. KR access requires a connected device. The client sign-in flow cannot grant admin access. A signed media link expires within an hour and never contains a reusable board key.
+
 Each connection belongs to one admin and their Buzz identity. Buzz stores the key separately from plugin settings and sends it only to the Hyperion board sign-in route. To revoke access, choose **Disconnect** next to the device in Mission Control. Remove the saved key from Buzz before using the client key again.
 
 ### Board indicators
