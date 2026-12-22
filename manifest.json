@@ -5,13 +5,36 @@
   "description": "4-column client delivery board inside Buzz with Guided Video UAT, Questions Popup, Quote Approval, How-To Guides, and in-your-own-words intake.",
   "discovery": {
     "category": "developer-tools-and-integrations",
-    "tags": ["Delivery", "UAT", "Kanban", "Hyperion", "KreativReason"]
+    "tags": [
+      "Delivery",
+      "UAT",
+      "Kanban",
+      "Hyperion",
+      "KreativReason"
+    ]
   },
   "host": {
     "networkOrigins": [
       "https://hyperion-control-plane-cneo54h3jq-ew.a.run.app",
       "https://raw.githubusercontent.com",
       "https://storage.googleapis.com"
+    ],
+    "secrets": [
+      {
+        "id": "kr-board",
+        "label": "KR board access",
+        "origins": [
+          "https://hyperion-control-plane-cneo54h3jq-ew.a.run.app"
+        ],
+        "header": "Authorization",
+        "scheme": "Bearer",
+        "methods": [
+          "POST"
+        ],
+        "pathPrefixes": [
+          "/v1/portal/kr-login/"
+        ]
+      }
     ]
   }
 }

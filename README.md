@@ -3,14 +3,21 @@
 - **Source of truth:** `kr-hyperion` (`main` branch, `buzz-plugin/hyperion-delivery/`)
 - **Client install URL:** https://github.com/Cynthia427/kr-buzz-plugins
 
-## Zero-Config Setup
+## Connect a board
 
-Install the plugin in Buzz Desktop from `https://github.com/Cynthia427/kr-buzz-plugins`.
-Leave Channel ID and Client Slug blank — the plugin automatically:
+Install or update Delivery Hub in Buzz Desktop from [the plugin repository](https://github.com/Cynthia427/kr-buzz-plugins). Client users see their own board. They can keep their existing client slug and portal key. The plugin resolves the active community’s QA channel and uses the assistant identity provided by the board.
 
-1. Resolves the active community's `#qa-review` channel UUID from `session.channels.list()`.
-2. Signs in via Buzz-native kind-30315 auth and loads `/v1/portal/{slug}/board`.
-3. Uses the server-pinned `board.assistant_pubkey` as the sole verified identity for `@Zeus`, `@Chanel`, or `@Sol` (`watchBuzzReply` accepts replies only from that pubkey; if unconfigured, live mentions fail closed with `noAssistantConfigured` and never fall back to name lookup).
+### KR admins
+
+1. Sign in to [Mission Control](https://hyperion-control-plane-cneo54h3jq-ew.a.run.app/ui) with your KR Google account. Select **Delivery Hub** and **Create device key**.
+2. Copy the key once. In Buzz, open **Settings → Plugins → Delivery Hub** and save it under **KR board access**. Keep your existing client settings.
+3. Reopen Delivery Hub. Choose **LeadTunnel**, **Autopilot** or **VivaVolt** at the top. Switching boards clears the previous ticket and search. Use the matching Buzz community for chat.
+
+Each connection belongs to one admin and their Buzz identity. Buzz stores the key separately from plugin settings and sends it only to the Hyperion board sign-in route. To revoke access, choose **Disconnect** next to the device in Mission Control. Remove the saved key from Buzz before using the client key again.
+
+### Board indicators
+
+The four dots check the plugin version, the active chat channel, the assigned assistant and the board connection, in that order. Hover over a dot for details. These checks do not confirm a ticket approval or a deployment.
 
 ## Reviewing a ticket
 

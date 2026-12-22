@@ -4,7 +4,7 @@
 // Video + Screenshot Gallery, and interactive DE/EN UAT Checklists.
 
 const DEFAULT_BASE_URL = "https://hyperion-control-plane-cneo54h3jq-ew.a.run.app";
-const PLUGIN_VERSION = "2.4.0";
+const PLUGIN_VERSION = "2.5.0";
 const LATEST_PLUGIN_URL = "https://raw.githubusercontent.com/Cynthia427/kr-buzz-plugins/main/plugin.js";
 const STORAGE_KEY = "kr.hyperion.delivery.settings.v2";
 const THREAD_ROOTS_KEY = "kr.hyperion.delivery.roots.v1";
@@ -27,7 +27,12 @@ const CSS = `
 .krh-title-row h1 { margin: 0; font-size: 17px; font-weight: 600; }
 .krh-pill { font-size: 12px; padding: 2px 9px; border-radius: 99px; border: 1px solid var(--border, rgba(148,163,184,0.32)); opacity: 0.9; background: transparent; color: inherit; }
 .krh-pill.click { cursor: pointer; }
-.krh-select { font-size: 12px; padding: 3px 9px; border-radius: 99px; border: 1px solid var(--border, rgba(148,163,184,0.35)); background: rgba(127,127,127,0.12); color: inherit; cursor: pointer; }
+.krh-projects { display:flex; flex-wrap:wrap; gap:3px; border-radius:12px; padding:3px; background:rgba(127,127,127,.10); }
+.krh-projects button { border:0; border-radius:9px; font:inherit; font-size:13px; font-weight:550; padding:7px 12px; background:transparent; color:inherit; cursor:pointer; }
+.krh-projects button:hover { background:rgba(127,127,127,.16); }
+.krh-projects button[aria-pressed=true] { color:white; background:#245548; box-shadow:0 1px 3px #0002; }
+.krh-projects button:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
+.krh-projects button:disabled { cursor:wait; }
 .krh-search { border: 1px solid var(--border, rgba(148,163,184,0.32)); border-radius: 99px; padding: 5px 12px; font-size: 12.5px; background: rgba(127,127,127,0.08); color: inherit; width: 190px; }
 .krh-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .krh-btn { border: 1px solid var(--border, rgba(148,163,184,0.35)); background: rgba(127,127,127,0.12); color: inherit; padding: 5px 11px; border-radius: 99px; font-size: 12.5px; font-weight: 500; cursor: pointer; }
@@ -684,6 +689,31 @@ export async function readRecording(host, url) {
   return new Blob(chunks, { type });
 }
 
+const KR_SLOT = "kr-board";
+const KR_PROJECTS = ["leadtunnel", "autopilot", "vivavolt"];
+
+export function adminBoards(meta) {
+  if (meta?.is_admin !== true || !Array.isArray(meta.clients)) return [];
+  return KR_PROJECTS.map(slug => meta.clients.find(c => c?.slug === slug && c.display_name)).filter(Boolean);
+}
+
+function viewerScope(relay) {
+  const snap = relay?.snapshot?.();
+  return JSON.stringify([snap?.status, snap?.viewer, snap?.origin, snap?.generation]);
+}
+
+export function boardChatAllowed(relay, boards, slug) {
+  if (!boards.length) return true;
+  try {
+    const target = boards.find(c => c.slug === slug)?.community_host;
+    return Boolean(target && new URL(relay.snapshot().origin).hostname === target.toLowerCase());
+  } catch { return false; }
+}
+
+function accessError() {
+  return Object.assign(new Error("Board access changed. Reopen Delivery Hub with the connected Buzz account."), { status: 401 });
+}
+
 export function createAuthApi(host, relay) {
   let sessionTok = null; // { value, until, clients, is_admin }
   let pendingSignIn = null;
@@ -803,39 +833,87 @@ export function createAuthApi(host, relay) {
       value: body.token,
       until: Date.now() + Math.max(30, (body.expiresIn || 600) - 30) * 1000,
       clients: body.clients || [],
-      is_admin: Boolean(body.is_admin),
+      is_admin: body.is_admin === true,
     };
   }
 
   let lastSignInErr = "";
 
-  async function ensureToken(baseUrl, manualToken) {
-    if (manualToken) return { token: manualToken, meta: sessionTok };
-    if (sessionTok && sessionTok.until > Date.now()) return { token: sessionTok.value, meta: sessionTok };
-    pendingSignIn = pendingSignIn || buzzAutoSignIn(baseUrl)
-      .then((res) => {
-        if (res && res.value) {
-          sessionTok = res;
-          lastSignInErr = "";
-          return res;
-        }
-        lastSignInErr = (res && res.error) || "auto-signin failed";
-        return null;
-      })
-      .catch((e) => { lastSignInErr = String(e && e.message ? e.message : e); return null; })
-      .finally(() => { pendingSignIn = null; });
-    const res = await pendingSignIn;
-    return { token: res ? res.value : "", meta: res };
+  const scope = viewerScope(relay);
+  const assertCurrent = () => {
+    if (scope !== viewerScope(relay)) throw accessError();
+  };
+
+  async function connectDevice(viewer) {
+    const result = await host.request({
+      url: DEFAULT_BASE_URL + "/v1/portal/kr-login/session", method: "POST",
+      secretSlot: KR_SLOT, headers: { "content-type": "application/json" },
+      body: JSON.stringify({ viewer }),
+    });
+    if (result.status !== 200) throw accessError();
+    const meta = JSON.parse(result.body);
+    const clients = adminBoards(meta);
+    if (!clients.length || !meta.token?.startsWith("krs_")) throw accessError();
+    return {
+      is_admin: true, clients, value: meta.token, device: true,
+      until: Date.now() + Math.max(0, Math.min(600, Number(meta.expiresIn)) - 30) * 1000,
+    };
+  }
+
+  async function ensureToken(baseUrl, manualToken, target = "") {
+    assertCurrent();
+    const snap = relay?.snapshot?.();
+    let slot = "missing";
+    if (baseUrl === DEFAULT_BASE_URL && host?.secrets?.status) {
+      try { slot = await host.secrets.status(KR_SLOT); } catch { throw accessError(); }
+    }
+    assertCurrent();
+    if (!["saved", "missing"].includes(slot)) throw accessError();
+    const device = slot === "saved";
+    if (device && (snap?.status !== "ready" || !PUBKEY_RE.test(snap.viewer))) throw accessError();
+    if (!device && manualToken) {
+      sessionTok = null;
+      if (target && target !== loadSettings().clientSlug) throw accessError();
+      return { token: manualToken, meta: null };
+    }
+    const identity = JSON.stringify([baseUrl, device]);
+    if (sessionTok?.identity !== identity || !(sessionTok.until > Date.now())) {
+      sessionTok = null;
+      if (pendingSignIn?.identity !== identity) {
+        const promise = device ? connectDevice(snap.viewer) : buzzAutoSignIn(baseUrl)
+          .catch(e => ({ error: String(e?.message || e) }));
+        pendingSignIn = { identity, promise };
+      }
+      const pending = pendingSignIn;
+      let res;
+      try {
+        res = await pending.promise;
+      } finally {
+        if (pendingSignIn === pending) pendingSignIn = null;
+      }
+      assertCurrent();
+      if (!res?.value) {
+        lastSignInErr = res?.error || "auto-signin failed";
+        return { token: "", meta: null };
+      }
+      lastSignInErr = "";
+      sessionTok = { ...res, identity };
+    }
+    const { value, clients, is_admin } = sessionTok;
+    if (target && !clients.some(c => c.slug === target)) throw accessError();
+    return { token: value, meta: { clients, is_admin } };
   }
 
   async function call(path, method = "GET", bodyObj = null) {
     const { baseUrl, portalToken } = loadSettings();
-    const { token, meta } = await ensureToken(baseUrl, portalToken);
+    const { token, meta } = await ensureToken(baseUrl, portalToken, path.split("/")[3]);
+    assertCurrent();
     const headers = {};
     if (bodyObj) headers["content-type"] = "application/json";
     if (token) headers["x-portal-token"] = token;
     const body = bodyObj ? JSON.stringify(bodyObj) : undefined;
     const r = await rawHttp(`${baseUrl}${path}`, method, headers, body);
+    assertCurrent();
     if (r.status === 401) {
       sessionTok = null;
       const hint = lastSignInErr ? ` (Buzz auto-sign-in: ${lastSignInErr})` : "";
@@ -921,7 +999,8 @@ export function createAuthApi(host, relay) {
     const check = validateAttachmentFile(file);
     if (!check.ok) throw new Error(check.reason);
     const { baseUrl, portalToken } = loadSettings();
-    const { token } = await ensureToken(baseUrl, portalToken);
+    const { token } = await ensureToken(baseUrl, portalToken, slug);
+    assertCurrent();
     const headers = {
       "content-type": file.type || "application/octet-stream",
       "x-filename": file.name || "attachment",
@@ -988,12 +1067,13 @@ export function createAuthApi(host, relay) {
 
   async function resolveInitialSlug() {
     const { baseUrl, portalToken, clientSlug } = loadSettings();
-    if (clientSlug) return clientSlug;
     const { meta } = await ensureToken(baseUrl, portalToken);
-    if (meta && Array.isArray(meta.clients) && meta.clients.length && meta.clients[0].slug) {
-      return String(meta.clients[0].slug);
-    }
-    return "";
+    const clients = meta?.is_admin ? adminBoards(meta) : meta?.clients;
+    if (!clients?.length) return clientSlug;
+    if (clients.some(c => c.slug === clientSlug)) return clientSlug;
+    let host = "";
+    try { host = new URL(relay.snapshot().origin).hostname; } catch { /* No active community */ }
+    return (clients.find(c => host && c.community_host === host) || clients[0]).slug;
   }
 
   return {
@@ -1013,7 +1093,6 @@ export const inject = ["react", "pages", "settingsCards", "navigation", "host", 
 export function apply(ctx) {
   const React = ctx.react;
   const h = React.createElement;
-  const api = createAuthApi(ctx.host, ctx.relay);
 
   ctx.effect(() => {
     const style = document.createElement("style");
@@ -1079,8 +1158,29 @@ export function apply(ctx) {
   }
 
   function DeliveryBoardPage() {
-    const initial = loadSettings();
-    const [activeSlug, setActiveSlug] = React.useState(initial.clientSlug);
+    const [scope, setScope] = React.useState(() => viewerScope(ctx.relay));
+    React.useEffect(() => {
+      const update = () => setScope(viewerScope(ctx.relay));
+      const stop = ctx.relay?.subscribe?.(update);
+      update();
+      return () => stop?.();
+    }, []);
+    return h(BoardSession, { key: scope });
+  }
+
+  function BoardSession() {
+    const [api] = React.useState(() => createAuthApi(ctx.host, ctx.relay));
+    const [slug, changeBoard] = React.useState("");
+    return h(ClientBoard, { key: slug, api, chosen: slug, changeBoard });
+  }
+
+  function ClientBoard({ api, chosen, changeBoard }) {
+    const [activeSlug, setActiveSlug] = React.useState(chosen);
+    const mounted = React.useRef(true);
+    React.useEffect(() => {
+      mounted.current = true;
+      return () => { mounted.current = false; };
+    }, []);
     const [allowedClients, setAllowedClients] = React.useState([]);
     const [board, setBoard] = React.useState(null);
     const [loading, setLoading] = React.useState(true);
@@ -1139,15 +1239,16 @@ export function apply(ctx) {
 
     const refreshId = React.useRef(0);
     const refresh = React.useCallback(async (slugOverride, ticketId = "") => {
+      if (!mounted.current) return;
       const current = ++refreshId.current;
       setLoading(true);
       setErr("");
       try {
-        let targetSlug = slugOverride || activeSlug || loadSettings().clientSlug;
+        let targetSlug = slugOverride || activeSlug;
         if (!targetSlug) {
           targetSlug = await api.resolveInitialSlug();
           if (current !== refreshId.current) return;
-          if (targetSlug) setActiveSlug(targetSlug);
+          if (targetSlug) { setActiveSlug(targetSlug); return; }
         }
         if (!targetSlug) {
           throw new Error("Sign in with a registered Buzz identity or set your client slug in Settings → Delivery Hub.");
@@ -1161,12 +1262,18 @@ export function apply(ctx) {
           const item = (data.columns[prev.colKey] || []).find((card) => card.linear_id === prev.item.linear_id);
           return item ? { ...prev, item } : null;
         });
-        if (meta && Array.isArray(meta.clients) && meta.clients.length) {
-          setAllowedClients(meta.clients);
-        }
+        setAllowedClients(adminBoards(meta));
       } catch (e) {
         const isDe = (typeof navigator !== "undefined" && String(navigator.language || "").toLowerCase().startsWith("de"));
-        if (current === refreshId.current) setErr(formatPortalError(e, isDe));
+        if (current === refreshId.current) {
+          if (e?.status === 401 || e?.status === 403) {
+            setBoard(null);
+            setAllowedClients([]);
+            setSelected(null);
+            setLightbox(null);
+          }
+          setErr(formatPortalError(e, isDe));
+        }
       } finally {
         if (current === refreshId.current) setLoading(false);
       }
@@ -1188,16 +1295,22 @@ export function apply(ctx) {
       return () => { window.removeEventListener("focus", update); clearInterval(timer); };
     }, [activeSlug, selectedId, refresh]);
 
+    const settings = loadSettings();
+    const slug = (board && board.client) || activeSlug;
+    const chatEnabled = boardChatAllowed(ctx.relay, allowedClients, slug);
+    const channelSetting = slug === settings.clientSlug ? settings.channelId : "";
+
     React.useEffect(() => {
       if (!selected || !selected.item || !selected.item.linear_id) return () => {};
       const ticketId = selected.item.linear_id;
-      const chId = api.resolveChannelId(loadSettings().channelId);
+      if (!chatEnabled) return () => {};
+      const chId = api.resolveChannelId(channelSetting);
       if (!chId) return () => {};
       const knownRoot = loadThreadRoots()[ticketId] || "";
       return api.observeTicketThread(chId, ticketId, knownRoot, (state) => {
         setRelayThreads((prev) => ({ ...prev, [ticketId]: state }));
       });
-    }, [selected]);
+    }, [selected, chatEnabled, channelSetting]);
 
     React.useEffect(() => {
       const onKey = (e) => {
@@ -1217,8 +1330,6 @@ export function apply(ctx) {
       return () => window.removeEventListener("keydown", onKey);
     }, []);
 
-    const settings = loadSettings();
-    const slug = (board && board.client) || activeSlug;
     const assistant = (board && board.assistant) || "Assistant";
     const serverLocale = (board && board.buzz_locale) || "en";
     const effectiveMode = langOverride || serverLocale;
@@ -1302,7 +1413,7 @@ export function apply(ctx) {
     }
 
     function openThreadInBuzz(ticketId) {
-      const chId = api.resolveChannelId(settings.channelId);
+      const chId = chatEnabled ? api.resolveChannelId(channelSetting) : "";
       const rt = relayThreads[ticketId] || {};
       const rootId = rt.rootId || loadThreadRoots()[ticketId] || "";
       if (ctx.navigation && typeof ctx.navigation.open === "function" && chId) {
@@ -1343,6 +1454,7 @@ export function apply(ctx) {
     }
 
     function sendLiveMention(item, text, isSummarize, opts = {}) {
+      if (!mounted.current || !boardChatAllowed(ctx.relay, allowedClients, slug)) return false;
       const retryReq = () => sendLiveMention(item, text, isSummarize, opts);
       if (activeWatchersRef.current[item.linear_id]) {
         try { activeWatchersRef.current[item.linear_id](); } catch { /* ignore */ }
@@ -1357,7 +1469,7 @@ export function apply(ctx) {
       const lastEv = Array.isArray(rt.events) && rt.events.length ? rt.events[rt.events.length - 1] : null;
       const dispatched = dispatchLiveMention({
         api,
-        channelIdSetting: settings.channelId,
+        channelIdSetting: channelSetting,
         boardAssistantPubkey: board && board.assistant_pubkey,
         assistant,
         prompt,
@@ -1794,7 +1906,10 @@ export function apply(ctx) {
 
             // 3. Live Buzz Chat with @Zeus / @Chanel / @Sol (on EVERY ticket!)
             (() => {
-              const chId = api.resolveChannelId(settings.channelId);
+              if (!chatEnabled) return h("div", { className: "krh-sec" }, isGerman
+                ? "Öffne für den Chat die Buzz-Community von " + board.display_name + "."
+                : "Open the " + board.display_name + " community in Buzz to use chat.");
+              const chId = chatEnabled ? api.resolveChannelId(channelSetting) : "";
               const agentPk = resolvePinnedAssistantPubkey(board && board.assistant_pubkey);
               const rt = relayThreads[it.linear_id] || { rootId: "", events: [] };
               const liveMsgs = (rt.events || []).map((ev) => ({
@@ -1882,7 +1997,7 @@ export function apply(ctx) {
     }
 
     const langBadgeText = effectiveMode === "de_en" ? "DE + EN" : (effectiveMode === "de" ? "DE" : "EN");
-    const healthChannelId = api.resolveChannelId(settings.channelId);
+    const healthChannelId = chatEnabled ? api.resolveChannelId(channelSetting) : "";
     const healthAgentPk = resolvePinnedAssistantPubkey(board && board.assistant_pubkey);
     const versionOk = latestVersion.state === "ok" && latestVersion.version === PLUGIN_VERSION;
     const versionTip = latestVersion.state === "ok"
@@ -1890,7 +2005,7 @@ export function apply(ctx) {
       : (latestVersion.state === "loading" ? `Checking plugin v${PLUGIN_VERSION}…` : `Plugin v${PLUGIN_VERSION} (could not check latest: ${latestVersion.error})`);
     const healthChecks = [
       { ok: versionOk, label: "v", tip: versionTip },
-      { ok: Boolean(healthChannelId), label: "ch", tip: healthChannelId ? `Channel resolved (${healthChannelId.slice(0, 8)}…)` : t.noChannelResolved },
+      { ok: Boolean(healthChannelId), label: "ch", tip: healthChannelId ? `Channel resolved (${healthChannelId.slice(0, 8)}…)` : !chatEnabled ? (isGerman ? "Öffne zum Chatten die passende Buzz-Community." : "Open this client’s Buzz community to chat.") : t.noChannelResolved },
       { ok: Boolean(healthAgentPk), label: "ai", tip: healthAgentPk ? `Assistant @${assistant} pinned (${healthAgentPk.slice(0, 8)}…)` : t.noAssistantConfigured(assistant) },
       { ok: Boolean(board) && !err, label: "cp", tip: (board && !err) ? "Control plane reachable" : (err || "Control plane unreachable") },
     ];
@@ -1898,12 +2013,14 @@ export function apply(ctx) {
     return h("section", { className: "krh-wrap" },
       h("header", { className: "krh-head" },
         h("div", { className: "krh-title-row" },
-          h("h1", null, (board && board.display_name) || "Delivery Hub"),
-          allowedClients.length > 1 ? h("select", {
-            className: "krh-select",
-            value: activeSlug,
-            onChange: (e) => { ++refreshId.current; closeDrawer(); setLightbox(null); setBoard(null); setActiveSlug(e.target.value); },
-          }, ...allowedClients.map((c) => h("option", { key: c.slug, value: c.slug }, c.display_name))) : null,
+          allowedClients.length > 1
+            ? h("div", { className: "krh-projects", role: "group", "aria-label": isGerman ? "Kunde wechseln" : "Switch client" },
+              ...allowedClients.map(c => h("button", {
+                key: c.slug, type: "button", "aria-pressed": activeSlug === c.slug,
+                disabled: actionSubmitting || chatUploading || uatFiles.some(file => file.status === "uploading"),
+                onClick: () => { if (c.slug !== activeSlug) changeBoard(c.slug); },
+              }, c.slug === "vivavolt" ? "VivaVolt" : c.display_name)))
+            : h("h1", null, (board && board.display_name) || "Delivery Hub"),
           h("span", { className: "krh-pill" }, `${t.assistant}: ${assistant}`),
           h("span", { className: "krh-health", title: healthChecks.map((c) => c.tip).join(" · ") },
             ...healthChecks.map((c) => h("span", { key: c.label, className: `krh-dot ${c.ok ? "ok" : "bad"}`, title: c.tip })),
@@ -1985,7 +2102,7 @@ export function apply(ctx) {
         ),
       ),
       h("footer", { className: "krh-foot" },
-        h("span", null, t.soloHint(assistant)),
+        chatEnabled ? h("span", null, t.soloHint(assistant)) : null,
         h("span", null, "/ search · Esc close"),
       ),
       renderDrawer(),
@@ -2031,8 +2148,8 @@ export function apply(ctx) {
     const [saved, setSaved] = React.useState(false);
 
     return h("div", { className: "krh-settings" },
-      h("p", null, "Buzz signs you in automatically using your Buzz identity. You only need a Portal Key below if your Buzz ID isn't registered yet."),
-      h("label", null, "Client slug (e.g. leadtunnel, vivavolt, autopilot, driveoz)",
+      h("p", null, "Keep your client slug and portal key together. If your board is already connected, you can leave these settings unchanged."),
+      h("label", null, "Client slug",
         h("input", { className: "krh-input", style: { marginTop: "4px" }, value: clientSlug, onChange: (e) => { setClientSlug(e.target.value); setSaved(false); } }),
       ),
       h("label", null, "Fallback Portal Access Key (optional — from Mission Control → Fleet → Manage)",
