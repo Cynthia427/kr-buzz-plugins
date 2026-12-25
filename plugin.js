@@ -4,7 +4,7 @@
 // Video + Screenshot Gallery, and interactive DE/EN UAT Checklists.
 
 const DEFAULT_BASE_URL = "https://hyperion-control-plane-cneo54h3jq-ew.a.run.app";
-const PLUGIN_VERSION = "2.5.1";
+const PLUGIN_VERSION = "2.5.2";
 const LATEST_PLUGIN_URL = "https://raw.githubusercontent.com/Cynthia427/kr-buzz-plugins/main/plugin.js";
 const STORAGE_KEY = "kr.hyperion.delivery.settings.v2";
 const THREAD_ROOTS_KEY = "kr.hyperion.delivery.roots.v1";
@@ -95,6 +95,7 @@ const CSS = `
 .krh-health { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--border, rgba(148,163,184,0.28)); font-size: 11px; }
 .krh-dot { width: 8px; height: 8px; border-radius: 99px; display: inline-block; }
 .krh-dot.ok { background: #22c55e; }
+.krh-dot.neutral { background: #94a3b8; }
 .krh-dot.bad { background: #ef4444; }
 .krh-settings { display: flex; flex-direction: column; gap: 12px; max-width: 480px; }
 `;
@@ -701,15 +702,43 @@ function viewerScope(relay) {
   return JSON.stringify([snap?.status, snap?.viewer, snap?.origin, snap?.communityId, snap?.generation]);
 }
 
+function matchesDynamicTenantHost(host, board) {
+  const slug = String(board?.slug || "").trim().toLowerCase();
+  const h = String(host || "").trim().toLowerCase();
+  if (!slug || !h) return false;
+  const known = board?.delivery_communities;
+  const hasKnown = Boolean(known && Object.keys(known).length);
+  const chost = String(board?.community_host || "").trim().toLowerCase();
+  if (!hasKnown && h === chost) return true;
+  if (!h.startsWith(`${slug}.`)) return false;
+  const seeds = [chost, ...Object.keys(known || {}).map(k => String(k || "").trim().toLowerCase())].filter(Boolean);
+  for (const seed of seeds) {
+    if (!seed.startsWith(`${slug}.`)) continue;
+    const rest = seed.slice(slug.length + 1).split(".").filter(Boolean);
+    if (rest.length >= 3) {
+      const orgDomain = rest.slice(-2).join(".");
+      if (
+        h === `${slug}.hyperion.${orgDomain}` ||
+        h === `${slug}.buzz.${orgDomain}` ||
+        h === `${slug}.staging.buzz.${orgDomain}`
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function clientForCommunity(relay, boards) {
   try {
     const snap = relay.snapshot();
-    const host = new URL(snap.origin).hostname;
+    const host = new URL(snap.origin).hostname.toLowerCase();
     const matches = boards.filter(board => {
       const known = board.delivery_communities;
-      if (!known || !Object.keys(known).length) return host === board.community_host?.toLowerCase();
-      return Object.hasOwn(known, host) && Boolean(known[host]) &&
-        (!snap.communityId || snap.communityId === known[host]);
+      if (known && Object.hasOwn(known, host)) {
+        return Boolean(known[host]) && (!snap.communityId || snap.communityId === known[host]);
+      }
+      return matchesDynamicTenantHost(host, board);
     });
     return matches.length === 1 ? matches[0] : null;
   } catch { return null; }
@@ -1320,7 +1349,7 @@ export function apply(ctx) {
 
     const settings = loadSettings();
     const slug = (board && board.client) || activeSlug;
-    const chatBoards = allowedClients.length ? allowedClients : (board ? [{ slug: board.client, delivery_communities: board.delivery_communities }] : []);
+    const chatBoards = allowedClients.length ? allowedClients : (board ? [{ slug: board.client, community_host: board.community_host, delivery_communities: board.delivery_communities }] : []);
     const chatEnabled = boardChatAllowed(ctx.relay, chatBoards, slug);
     const channelSetting = slug === settings.clientSlug ? settings.channelId : "";
 
@@ -2028,10 +2057,15 @@ export function apply(ctx) {
       ? (versionOk ? `Plugin v${PLUGIN_VERSION} (up to date)` : `Update available: installed v${PLUGIN_VERSION}, latest v${latestVersion.version}`)
       : (latestVersion.state === "loading" ? `Checking plugin v${PLUGIN_VERSION}…` : `Plugin v${PLUGIN_VERSION} (could not check latest: ${latestVersion.error})`);
     const healthChecks = [
-      { ok: versionOk, label: "v", tip: versionTip },
-      { ok: Boolean(healthChannelId), label: "ch", tip: healthChannelId ? `Channel resolved (${healthChannelId.slice(0, 8)}…)` : !chatEnabled ? (isGerman ? "Öffne zum Chatten die passende Buzz-Community." : "Open this client’s Buzz community to chat.") : t.noChannelResolved },
-      { ok: Boolean(healthAgentPk), label: "ai", tip: healthAgentPk ? `Assistant @${assistant} pinned (${healthAgentPk.slice(0, 8)}…)` : t.noAssistantConfigured(assistant) },
-      { ok: Boolean(board) && !err, label: "cp", tip: (board && !err) ? "Control plane reachable" : (err || "Control plane unreachable") },
+      { ok: versionOk, tone: versionOk ? "ok" : "bad", label: "v", tip: versionTip },
+      {
+        ok: Boolean(healthChannelId),
+        tone: healthChannelId ? "ok" : (!chatEnabled ? "neutral" : "bad"),
+        label: "ch",
+        tip: healthChannelId ? `Channel resolved (${healthChannelId.slice(0, 8)}…)` : !chatEnabled ? (isGerman ? "Öffne zum Chatten die passende Buzz-Community." : "Open this client’s Buzz community to chat.") : t.noChannelResolved,
+      },
+      { ok: Boolean(healthAgentPk), tone: healthAgentPk ? "ok" : "bad", label: "ai", tip: healthAgentPk ? `Assistant @${assistant} pinned (${healthAgentPk.slice(0, 8)}…)` : t.noAssistantConfigured(assistant) },
+      { ok: Boolean(board) && !err, tone: (Boolean(board) && !err) ? "ok" : "bad", label: "cp", tip: (board && !err) ? "Control plane reachable" : (err || "Control plane unreachable") },
     ];
 
     return h("section", { className: "krh-wrap" },
@@ -2047,7 +2081,7 @@ export function apply(ctx) {
             : h("h1", null, (board && board.display_name) || "Delivery Hub"),
           h("span", { className: "krh-pill" }, `${t.assistant}: ${assistant}`),
           h("span", { className: "krh-health", title: healthChecks.map((c) => c.tip).join(" · ") },
-            ...healthChecks.map((c) => h("span", { key: c.label, className: `krh-dot ${c.ok ? "ok" : "bad"}`, title: c.tip })),
+            ...healthChecks.map((c) => h("span", { key: c.label, className: `krh-dot ${c.tone || (c.ok ? "ok" : "bad")}`, title: c.tip })),
           ),
           h("button", {
             className: `krh-pill ${serverLocale === "de_en" ? "click" : ""}`,
