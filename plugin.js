@@ -4,7 +4,7 @@
 // Video + Screenshot Gallery, and interactive DE/EN UAT Checklists.
 
 const DEFAULT_BASE_URL = "https://hyperion-control-plane-cneo54h3jq-ew.a.run.app";
-const PLUGIN_VERSION = "2.5.2";
+const PLUGIN_VERSION = "2.5.3";
 const LATEST_PLUGIN_URL = "https://raw.githubusercontent.com/Cynthia427/kr-buzz-plugins/main/plugin.js";
 const STORAGE_KEY = "kr.hyperion.delivery.settings.v2";
 const THREAD_ROOTS_KEY = "kr.hyperion.delivery.roots.v1";
@@ -663,15 +663,17 @@ export function dispatchLiveMention({
 }
 
 export async function readRecording(host, url) {
-  // A complete film can exceed Buzz's single-response limit. The portal forwards HTTP ranges.
+  // A complete film can exceed Buzz's single-response limit. Buzz's Tauri `plugin_host_request_bytes`
+  // command accepts ONLY `{ url, maxBytes, timeoutMs }` (rejects `headers`), so pass the byte range via `&range=`.
   const chunks = [];
   let offset = 0;
   let total = 0;
   let type = "video/webm";
+  const sep = url.includes("?") ? "&" : "?";
   do {
     const end = offset + 7999999;
     const resp = await host.requestBytes({
-      url, headers: { Range: `bytes=${offset}-${end}` }, maxBytes: 16000000, timeoutMs: 30000,
+      url: `${url}${sep}range=bytes=${offset}-${end}`, maxBytes: 16000000, timeoutMs: 30000,
     });
     const headers = resp.headers || {};
     type = headers["content-type"] || headers["Content-Type"] || type;
@@ -1168,11 +1170,13 @@ export function apply(ctx) {
     // Renewed signatures for an unchanged recording must not interrupt playback.
     const asset = src.includes("/media?url=") ? src.split("&exp=")[0] : src;
     const [blobUrl, setBlobUrl] = React.useState("");
+    const [fallbackMode, setFallbackMode] = React.useState(""); // "" | "direct" | "failed"
     const [vErr, setVErr] = React.useState("");
     React.useEffect(() => {
       let alive = true;
       let created = "";
       setBlobUrl("");
+      setFallbackMode("");
       setVErr("");
       (async () => {
         try {
@@ -1188,7 +1192,10 @@ export function apply(ctx) {
           created = URL.createObjectURL(recording);
           if (alive) setBlobUrl(created);
         } catch (e) {
-          if (alive) setVErr(String(e && e.message ? e.message : e));
+          if (alive) {
+            setVErr(String(e && e.message ? e.message : e));
+            setFallbackMode("direct");
+          }
         }
       })();
       return () => {
@@ -1197,7 +1204,18 @@ export function apply(ctx) {
       };
     }, [asset]);
 
-    if (vErr) {
+    if (fallbackMode === "direct" && !blobUrl) {
+      return h("video", {
+        key: `direct:${asset}`,
+        controls: true,
+        autoPlay: Boolean(autoPlay),
+        playsInline: true,
+        src,
+        style: style || { width: "100%", maxHeight: "300px", background: "#000" },
+        onError: () => setFallbackMode("failed"),
+      });
+    }
+    if (fallbackMode === "failed" || (vErr && !blobUrl)) {
       return h("div", { style: { padding: "12px", textAlign: "center" } },
         h("div", { style: { marginBottom: "8px", opacity: 0.8 } }, `Video load error: ${vErr}`),
         h("a", { className: "krh-btn sm", href: src, target: "_blank", style: { textDecoration: "none" } }, "Open Video ↗"),
